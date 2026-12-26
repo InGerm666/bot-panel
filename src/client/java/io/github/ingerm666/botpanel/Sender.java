@@ -1,0 +1,82 @@
+package io.github.ingerm666.botpanel;
+
+import java.util.List;
+import java.util.Locale;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.player.LocalPlayer;
+import net.minecraft.world.phys.Vec3;
+
+/** Sends commands exactly as if typed in chat, and keeps the last reply for the status line. */
+final class Sender {
+	private static final long REPLY_WINDOW_MS = 4000;
+
+	private static String status = "";
+	private static String reply = "";
+	private static long lastSent;
+
+	private Sender() {
+	}
+
+	static String status() {
+		return status;
+	}
+
+	static String reply() {
+		return reply;
+	}
+
+	static void info(String text) {
+		status = text;
+		reply = "";
+	}
+
+	static void onReply(String text) {
+		if (System.currentTimeMillis() - lastSent < REPLY_WINDOW_MS) {
+			reply = text.replace('\n', ' ');
+		}
+	}
+
+	static void sendAll(List<String> lines, String bot) {
+		for (String line : lines) {
+			send(expand(line, bot));
+		}
+	}
+
+	static void send(String line) {
+		LocalPlayer player = Minecraft.getInstance().player;
+		line = line.strip();
+		if (player == null || line.isEmpty() || line.equals("/")) {
+			return;
+		}
+		status = "> " + line;
+		reply = "";
+		lastSent = System.currentTimeMillis();
+		if (line.startsWith("/")) {
+			player.connection.sendCommand(line.substring(1));
+		} else {
+			player.connection.sendChat(line);
+		}
+	}
+
+	/** Placeholders for custom buttons: {x} {y} {z} {yaw} {pitch} are mine, {lx} {ly} {lz} is where I look. */
+	private static String expand(String line, String bot) {
+		LocalPlayer player = Minecraft.getInstance().player;
+		if (player == null || line.indexOf('{') < 0) {
+			return line;
+		}
+		Vec3 look = Bots.lookTarget(player);
+		if (look == null) {
+			look = player.position();
+		}
+		return line
+				.replace("{x}", number(player.getX())).replace("{y}", number(player.getY())).replace("{z}", number(player.getZ()))
+				.replace("{yaw}", number(player.getYRot())).replace("{pitch}", number(player.getXRot()))
+				.replace("{lx}", number(look.x)).replace("{ly}", number(look.y)).replace("{lz}", number(look.z))
+				.replace("{bot}", bot);
+	}
+
+	/** Always with decimals: Minecraft moves whole-number coordinates to the middle of the block. */
+	static String number(double value) {
+		return String.format(Locale.ROOT, "%.3f", value);
+	}
+}

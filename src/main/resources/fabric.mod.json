@@ -1,0 +1,19 @@
+{
+	"schemaVersion": 1,
+	"id": "bot-panel",
+	"version": "${version}",
+	"name": "Bot Panel",
+	"description": "A click-to-run board for Carpet bots and everyday commands.",
+	"authors": ["InGerm666"],
+	"license": "MIT",
+	"environment": "client",
+	"entrypoints": {
+		"client": ["io.github.ingerm666.botpanel.BotPanelClient"]
+	},
+	"depends": {
+		"fabricloader": ">=0.19.5",
+		"minecraft": "~26.3",
+		"java": ">=25",
+		"fabric-api": "*"
+	}
+}

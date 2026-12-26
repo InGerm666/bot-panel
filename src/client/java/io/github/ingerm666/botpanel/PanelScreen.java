@@ -1,0 +1,709 @@
+package io.github.ingerm666.botpanel;
+
+import static io.github.ingerm666.botpanel.Lang.t;
+
+import io.github.ingerm666.botpanel.PanelConfig.Category;
+import io.github.ingerm666.botpanel.PanelConfig.Entry;
+import io.github.ingerm666.botpanel.PanelConfig.Point;
+import java.util.ArrayList;
+import java.util.List;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.components.Button;
+import net.minecraft.client.gui.components.EditBox;
+import net.minecraft.client.gui.components.Tooltip;
+import net.minecraft.client.gui.screens.Screen;
+import net.minecraft.client.input.KeyEvent;
+import net.minecraft.network.chat.Component;
+
+/** The board: pages on the left, buttons on the right, the last command and its reply at the bottom. */
+public final class PanelScreen extends Screen {
+	private static final int ROW = 20;
+	private static final int BUTTON = 18;
+	private static final int GAP = 3;
+	private static final int PAD = 6;
+	private static final int COLUMNS = 3;
+	private static final int COMMAND_ROWS = 5;
+
+	private static final int BACKGROUND = 0xF0181818;
+	private static final int LINE = 0xFF4A4A4A;
+	private static final int LABEL = 0xFFA8A8A8;
+	private static final int TEXT = 0xFFFFFFFF;
+	private static final int SELECTED = 0xFF55AAFF;
+
+	private enum Page { BOTS, POINTS, CATEGORY }
+
+	private enum Form { NONE, ENTRY, CATEGORY }
+
+	private record Label(String text, int x, int y) {
+	}
+
+	private record Mark(int x, int y, int width) {
+	}
+
+	// Kept between openings, so the board comes back the way it was left.
+	private static Page page = Page.BOTS;
+	private static int category;
+	private static String selectedBot = "";
+	private static String interval = "20";
+
+	private final String world = BotPanelClient.worldKey();
+	private final List<Label> labels = new ArrayList<>();
+	private final List<Mark> marks = new ArrayList<>();
+
+	private Form form = Form.NONE;
+	private boolean editing;
+	private boolean confirmDelete;
+	private int gridPage;
+	private int botOffset;
+	private int navOffset;
+	private Point selectedPoint;
+	private List<String> shownOnline = List.of();
+	private String newBot = "";
+	private String pointName = "";
+
+	private Entry entry;
+	private boolean entryIsNew;
+	private String formName = "";
+	private String formWorld = "";
+	private final String[] formCommands = new String[COMMAND_ROWS];
+
+	private int left;
+	private int top;
+	private int panelWidth;
+	private int panelHeight;
+	private int navWidth;
+	private int mainX;
+	private int mainWidth;
+
+	public PanelScreen() {
+		super(Component.literal("Bot Panel"));
+	}
+
+	private PanelConfig config() {
+		return BotPanelClient.config();
+	}
+
+	private List<Category> categories() {
+		return config().categories.stream().filter(c -> c.visibleIn(world)).toList();
+	}
+
+	@Override
+	protected void init() {
+		labels.clear();
+		marks.clear();
+		panelWidth = Math.min(width - 8, 400);
+		panelHeight = Math.min(height - 8, 232);
+		left = (width - panelWidth) / 2;
+		top = (height - panelHeight) / 2;
+		navWidth = Math.min(80, panelWidth / 4);
+		mainX = left + navWidth + 2 * PAD;
+		mainWidth = panelWidth - navWidth - 3 * PAD;
+
+		List<String> bots = config().botsIn(world);
+		if (!bots.contains(selectedBot)) {
+			selectedBot = bots.isEmpty() ? "" : bots.getFirst();
+		}
+		List<Category> categories = categories();
+		if (page == Page.CATEGORY && category >= categories.size()) {
+			page = Page.BOTS;
+		}
+
+		initNav(categories);
+		if (form == Form.ENTRY) {
+			initEntryForm();
+		} else if (form == Form.CATEGORY) {
+			initCategoryForm();
+		} else if (page == Page.BOTS) {
+			initBots(bots);
+		} else if (page == Page.POINTS) {
+			initPoints();
+		} else {
+			initCategory(categories.get(category));
+		}
+	}
+
+	/** No text box starts focused, so the open key also closes the board. */
+	@Override
+	protected void setInitialFocus() {
+	}
+
+	// ---- navigation ----
+
+	private void initNav(List<Category> categories) {
+		int x = left + PAD;
+		int y = top + PAD;
+		navButton(t("假人", "Bots"), x, y, page == Page.BOTS, () -> page = Page.BOTS);
+		navButton(t("记录点", "Points"), x, y + ROW, page == Page.POINTS, () -> page = Page.POINTS);
+
+		int slots = Math.max(1, (panelHeight - 2 * PAD) / ROW - 3);
+		boolean overflow = categories.size() > slots;
+		int shown = overflow ? Math.max(1, slots - 1) : slots;
+		if (navOffset >= categories.size()) {
+			navOffset = 0;
+		}
+		int row = 2;
+		for (int i = navOffset; i < Math.min(categories.size(), navOffset + shown); i++) {
+			int index = i;
+			navButton(categories.get(i).name, x, y + ROW * row++, page == Page.CATEGORY && category == i, () -> {
+				page = Page.CATEGORY;
+				category = index;
+			});
+		}
+		if (overflow) {
+			button(t("更多…", "More…"), x, y + ROW * row++, navWidth, () -> {
+				navOffset += shown;
+				rebuildWidgets();
+			});
+		}
+		button(t("+ 分类", "+ Category"), x, y + ROW * row, navWidth, () -> {
+			Category added = new Category(t("新分类", "New"), world);
+			config().categories.add(added);
+			page = Page.CATEGORY;
+			category = categories().indexOf(added);
+			BotPanelClient.save();
+			openCategoryForm(added);
+		});
+	}
+
+	private void navButton(String text, int x, int y, boolean selected, Runnable go) {
+		if (selected) {
+			marks.add(new Mark(x, y, navWidth));
+		}
+		button(text, x, y, navWidth, () -> {
+			go.run();
+			form = Form.NONE;
+			editing = false;
+			confirmDelete = false;
+			gridPage = 0;
+			rebuildWidgets();
+		});
+	}
+
+	// ---- bots ----
+
+	private void initBots(List<String> bots) {
+		int y = top + PAD;
+		shownOnline = onlineBots();
+		int slots = 4;
+		int arrow = 14;
+		boolean overflow = bots.size() > slots;
+		if (botOffset >= bots.size()) {
+			botOffset = 0;
+		}
+		int chipSpace = overflow ? mainWidth - arrow - GAP : mainWidth;
+		int chip = (chipSpace - (slots - 1) * GAP) / slots;
+		if (bots.isEmpty()) {
+			label(t("先在下面输入名字，添加一个假人", "Type a name below to add a bot"), mainX, y + 5);
+		}
+		for (int i = botOffset; i < Math.min(bots.size(), botOffset + slots); i++) {
+			String bot = bots.get(i);
+			int x = mainX + (i - botOffset) * (chip + GAP);
+			if (bot.equals(selectedBot)) {
+				marks.add(new Mark(x, y, chip));
+			}
+			button((Bots.online(bot) ? "§a● §r" : "§7○ §r") + bot, x, y, chip, () -> {
+				selectedBot = bot;
+				rebuildWidgets();
+			});
+		}
+		if (overflow) {
+			button("›", mainX + mainWidth - arrow, y, arrow, () -> {
+				botOffset += slots;
+				rebuildWidgets();
+			});
+		}
+
+		y += ROW;
+		int small = Math.min(56, mainWidth / 4);
+		int boxWidth = mainWidth - 2 * (small + GAP);
+		box(newBot, t("新假人的名字", "New bot name"), mainX, y, boxWidth, 16, value -> newBot = value);
+		button(t("添加", "Add"), mainX + boxWidth + GAP, y, small, this::addBot);
+		button(t("移除", "Remove"), mainX + boxWidth + small + 2 * GAP, y, small, this::removeBot,
+				t("只从看板里去掉名字，不影响游戏里的假人", "Only takes the name off the board"));
+
+		y += ROW + 2;
+		label(t("位置和朝向", "Place and view"), mainX, y);
+		y += 11;
+		grid(0, y, t("照我的样子召唤", "Spawn like me"), () -> withBot(Bots::spawnLikeMe),
+				t("用我现在的位置和朝向。已在线会先下线再过来；我在车上时，等我下车它就坐上去。",
+						"Uses my place and view. If it is online it moves here; if I am riding, it takes the seat once I get out."));
+		grid(1, y, t("看我看的地方", "Look where I look"), () -> withBot(Bots::lookWhereILook),
+				t("对准我准星指着的那个点", "Aims at the point under my crosshair"));
+		grid(2, y, t("存成记录点", "Save as point"), () -> withBot(this::savePoint), null);
+		grid(3, y, t("坐上旁边的车", "Ride nearest"), () -> act("mount"), null);
+		grid(4, y, t("下车", "Dismount"), () -> act("dismount"), null);
+		grid(5, y, t("下线", "Remove from game"), () -> act("kill"), null);
+
+		y += 2 * ROW + 2;
+		label(t("动作", "Actions"), mainX, y + 2);
+		String every = t("定时间隔 (tick)", "Interval (ticks)");
+		label(every, mainX + mainWidth - 36 - font.width(every), y + 2);
+		box(interval, "20", mainX + mainWidth - 32, y - 1, 32, 5, 12, value -> interval = value);
+		y += 13;
+		grid(0, y, t("右键一次", "Use once"), () -> act("use once"), null);
+		grid(1, y, t("一直右键", "Hold use"), () -> act("use continuous"), null);
+		grid(2, y, t("定时右键", "Use every…"), () -> actEvery("use"), null);
+		grid(3, y, t("左键一次", "Attack once"), () -> act("attack once"), null);
+		grid(4, y, t("一直左键", "Hold attack"), () -> act("attack continuous"), null);
+		grid(5, y, t("定时左键", "Attack every…"), () -> actEvery("attack"), null);
+		grid(6, y, t("停止动作", "Stop"), () -> act("stop"), null);
+		grid(7, y, t("潜行", "Sneak"), () -> act("sneak"), null);
+		grid(8, y, t("取消潜行", "Unsneak"), () -> act("unsneak"), null);
+	}
+
+	private List<String> onlineBots() {
+		return config().botsIn(world).stream().filter(Bots::online).toList();
+	}
+
+	private void withBot(java.util.function.Consumer<String> action) {
+		if (selectedBot.isEmpty()) {
+			Sender.info(t("先选一个假人", "Pick a bot first"));
+		} else {
+			action.accept(selectedBot);
+		}
+	}
+
+	private void act(String action) {
+		withBot(bot -> Bots.act(bot, action));
+	}
+
+	private void actEvery(String action) {
+		int ticks;
+		try {
+			ticks = Integer.parseInt(interval.strip());
+		} catch (NumberFormatException e) {
+			ticks = 0;
+		}
+		if (ticks < 1) {
+			Sender.info(t("间隔要填大于 0 的整数", "The interval must be a whole number above 0"));
+			return;
+		}
+		act(action + " interval " + ticks);
+	}
+
+	private void addBot() {
+		String name = newBot.strip();
+		List<String> bots = config().botsIn(world);
+		if (!Bots.validName(name)) {
+			Sender.info(t("名字只能用英文、数字、下划线，最多 16 个字", "Use letters, digits and _ only, 16 at most"));
+			return;
+		}
+		if (bots.stream().noneMatch(name::equalsIgnoreCase)) {
+			bots.add(name);
+			selectedBot = name;
+			botOffset = (bots.size() - 1) / 4 * 4;
+			BotPanelClient.save();
+		}
+		newBot = "";
+		rebuildWidgets();
+	}
+
+	private void removeBot() {
+		withBot(bot -> {
+			config().botsIn(world).remove(bot);
+			BotPanelClient.save();
+			rebuildWidgets();
+		});
+	}
+
+	private void savePoint(String bot) {
+		boolean known = Bots.knowsPose(bot);
+		Point point = Bots.poseToSave(bot);
+		point.world = world;
+		int number = 1;
+		for (Point other : config().points) {
+			if (other.world.equals(world) && other.bot.equalsIgnoreCase(bot)) {
+				number++;
+			}
+		}
+		point.name = bot + " " + number;
+		config().points.add(point);
+		BotPanelClient.save();
+		Sender.info(t("已存：", "Saved: ") + point.name + (known
+				? t("（假人的位置）", " (the bot's place)")
+				: t("（没召唤过它，存的是我的位置）", " (not spawned from here yet, saved my own place)")));
+	}
+
+	// ---- points ----
+
+	private void initPoints() {
+		List<Point> points = config().points.stream().filter(p -> p.world.equals(world)).toList();
+		if (!points.contains(selectedPoint)) {
+			selectedPoint = points.isEmpty() ? null : points.getFirst();
+			pointName = selectedPoint == null ? "" : selectedPoint.name;
+		}
+		int y = top + PAD;
+		int rows = Math.max(1, (statusY() - y - 2 * ROW - 6) / ROW);
+		if (points.isEmpty()) {
+			label(t("这个世界还没有记录点。", "No points in this world yet."), mainX, y + 5);
+			label(t("去“假人”页点“存成记录点”。", "Use \"Save as point\" on the Bots page."), mainX, y + 17);
+			return;
+		}
+		boolean overflow = points.size() > rows;
+		int perPage = overflow ? Math.max(1, rows - 1) : rows;
+		if (gridPage * perPage >= points.size()) {
+			gridPage = 0;
+		}
+		int start = gridPage * perPage;
+		for (int i = start; i < Math.min(points.size(), start + perPage); i++) {
+			Point point = points.get(i);
+			int rowY = y + (i - start) * ROW;
+			if (point == selectedPoint) {
+				marks.add(new Mark(mainX, rowY, mainWidth));
+			}
+			button(describe(point), mainX, rowY, mainWidth, () -> {
+				selectedPoint = point;
+				pointName = point.name;
+				confirmDelete = false;
+				rebuildWidgets();
+			});
+		}
+		if (overflow) {
+			button(t("下一页", "Next page"), mainX, y + perPage * ROW, mainWidth, () -> {
+				gridPage++;
+				rebuildWidgets();
+			});
+		}
+
+		y = statusY() - 2 * ROW - 3;
+		grid(0, y, t("恢复假人", "Bring it back"), () -> {
+			if (!Bots.validName(selectedPoint.bot)) {
+				Sender.info(t("这个点里的假人名字不对", "The bot name in this point is not valid"));
+				return;
+			}
+			Bots.restore(selectedPoint);
+		}, t("召唤到这个点，朝向和动作都恢复", "Spawns it there with the same view and action"));
+		grid(1, y, t("换成我的位置", "Use my place"), () -> {
+			Point mine = Bots.myPose(selectedPoint.bot);
+			selectedPoint.dimension = mine.dimension;
+			selectedPoint.x = mine.x;
+			selectedPoint.y = mine.y;
+			selectedPoint.z = mine.z;
+			selectedPoint.yaw = mine.yaw;
+			selectedPoint.pitch = mine.pitch;
+			selectedPoint.mount = mine.mount;
+			BotPanelClient.save();
+			Sender.info(t("已更新：", "Updated: ") + selectedPoint.name);
+			rebuildWidgets();
+		}, null);
+		grid(2, y, deleteText(), () -> {
+			if (!confirmDelete) {
+				confirmDelete = true;
+			} else {
+				confirmDelete = false;
+				config().points.remove(selectedPoint);
+				BotPanelClient.save();
+			}
+			rebuildWidgets();
+		}, null);
+		y += ROW;
+		int small = Math.min(56, mainWidth / 4);
+		box(pointName, t("名字", "Name"), mainX, y, mainWidth - small - GAP, 40, value -> pointName = value);
+		button(t("改名", "Rename"), mainX + mainWidth - small, y, small, () -> {
+			if (!pointName.isBlank()) {
+				selectedPoint.name = pointName.strip();
+				BotPanelClient.save();
+				rebuildWidgets();
+			}
+		});
+	}
+
+	private static String describe(Point point) {
+		StringBuilder text = new StringBuilder(point.name).append(" §7· ").append(point.bot);
+		text.append(String.format(" · %d %d %d", (int) Math.floor(point.x), (int) Math.floor(point.y), (int) Math.floor(point.z)));
+		if (point.mount) {
+			text.append(t(" · 坐车", " · riding"));
+		}
+		if (!point.action.isBlank()) {
+			text.append(" · ").append(point.action);
+		}
+		return text.toString();
+	}
+
+	private String deleteText() {
+		return confirmDelete ? t("§c再点一次删除", "§cClick again") : t("删除", "Delete");
+	}
+
+	// ---- custom buttons ----
+
+	private void initCategory(Category current) {
+		int y = top + PAD;
+		grid(0, y, editing ? t("§e完成编辑", "§eDone editing") : t("编辑按钮", "Edit buttons"), () -> {
+			editing = !editing;
+			rebuildWidgets();
+		}, null);
+		grid(1, y, t("+ 按钮", "+ Button"), () -> {
+			entry = new Entry();
+			entryIsNew = true;
+			openEntryForm();
+		}, null);
+		grid(2, y, t("分类设置", "Category"), () -> openCategoryForm(current), null);
+		y += ROW + 4;
+
+		int rows = Math.max(1, (statusY() - y) / ROW);
+		boolean overflow = current.buttons.size() > rows * COLUMNS;
+		int perPage = overflow ? Math.max(1, rows - 1) * COLUMNS : rows * COLUMNS;
+		if (gridPage * perPage >= current.buttons.size()) {
+			gridPage = 0;
+		}
+		int start = gridPage * perPage;
+		for (int i = start; i < Math.min(current.buttons.size(), start + perPage); i++) {
+			Entry item = current.buttons.get(i);
+			grid(i - start, y, editing ? "§e" + item.name : item.name, () -> {
+				if (editing) {
+					entry = item;
+					entryIsNew = false;
+					openEntryForm();
+				} else {
+					Sender.sendAll(item.commands, selectedBot);
+				}
+			}, String.join("\n", item.commands));
+		}
+		if (overflow) {
+			button(t("下一页", "Next page"), mainX, y + (rows - 1) * ROW, mainWidth, () -> {
+				gridPage++;
+				rebuildWidgets();
+			});
+		}
+	}
+
+	private void openEntryForm() {
+		form = Form.ENTRY;
+		confirmDelete = false;
+		formName = entry.name;
+		for (int i = 0; i < COMMAND_ROWS; i++) {
+			formCommands[i] = i < entry.commands.size() ? entry.commands.get(i) : "";
+		}
+		rebuildWidgets();
+	}
+
+	private void initEntryForm() {
+		Category current = categories().get(category);
+		int y = top + PAD;
+		label(t("按钮名字", "Button name"), mainX, y);
+		y += 11;
+		box(formName, "", mainX, y, mainWidth, 40, value -> formName = value);
+		y += ROW + 2;
+		label(t("依次执行（/ 开头是指令，其他当聊天发出）", "Sent in order (/ = command, else chat)"), mainX, y);
+		y += 11;
+		for (int i = 0; i < COMMAND_ROWS; i++) {
+			int index = i;
+			box(formCommands[i], "", mainX, y + i * ROW, mainWidth, 256, value -> formCommands[index] = value);
+		}
+		y += COMMAND_ROWS * ROW + 1;
+		int columns = 5;
+		int w = (mainWidth - (columns - 1) * GAP) / columns;
+		button(t("保存", "Save"), mainX, y, w, () -> saveEntry(current));
+		button(t("取消", "Cancel"), mainX + (w + GAP), y, w, this::closeForm);
+		if (!entryIsNew) {
+			button("←", mainX + 2 * (w + GAP), y, w, () -> move(current, -1));
+			button("→", mainX + 3 * (w + GAP), y, w, () -> move(current, 1));
+			button(confirmDelete ? t("§c确定？", "§cSure?") : t("删除", "Delete"), mainX + 4 * (w + GAP), y, w, () -> {
+				if (confirmDelete) {
+					current.buttons.remove(entry);
+					BotPanelClient.save();
+					closeForm();
+				} else {
+					confirmDelete = true;
+					rebuildWidgets();
+				}
+			});
+		}
+	}
+
+	private void saveEntry(Category current) {
+		List<String> commands = new ArrayList<>();
+		for (String command : formCommands) {
+			if (!command.isBlank()) {
+				commands.add(command.strip());
+			}
+		}
+		if (formName.isBlank() || commands.isEmpty()) {
+			Sender.info(t("名字和至少一条指令都要填", "Fill in a name and at least one command"));
+			return;
+		}
+		// The form shows the first rows only; longer lists from the file keep their tail.
+		if (entry.commands.size() > COMMAND_ROWS) {
+			commands.addAll(entry.commands.subList(COMMAND_ROWS, entry.commands.size()));
+		}
+		entry.name = formName.strip();
+		entry.commands = commands;
+		if (entryIsNew) {
+			current.buttons.add(entry);
+		}
+		BotPanelClient.save();
+		closeForm();
+	}
+
+	private void move(Category current, int by) {
+		int from = current.buttons.indexOf(entry);
+		int to = from + by;
+		if (from >= 0 && to >= 0 && to < current.buttons.size()) {
+			current.buttons.remove(from);
+			current.buttons.add(to, entry);
+			BotPanelClient.save();
+			Sender.info(t("现在排第 ", "Now number ") + (to + 1));
+		}
+	}
+
+	private void openCategoryForm(Category current) {
+		form = Form.CATEGORY;
+		confirmDelete = false;
+		formName = current.name;
+		formWorld = current.world;
+		rebuildWidgets();
+	}
+
+	private void initCategoryForm() {
+		Category current = categories().get(category);
+		int y = top + PAD;
+		label(t("分类名字", "Category name"), mainX, y);
+		y += 11;
+		box(formName, "", mainX, y, mainWidth, 40, value -> formName = value);
+		y += ROW + 2;
+		label(t("在哪里显示", "Show in"), mainX, y);
+		y += 11;
+		String[] scopes = {"", PanelConfig.SINGLEPLAYER, world};
+		String[] names = {t("所有地方", "Everywhere"), t("所有单人档", "Singleplayer"), t("只在这里", "Only here")};
+		for (int i = 0; i < scopes.length; i++) {
+			// Saving "singleplayer" from a server would hide the category you are looking at.
+			if (i == 1 && !world.startsWith(PanelConfig.SINGLEPLAYER)) {
+				continue;
+			}
+			String scope = scopes[i];
+			if (formWorld.equals(scope)) {
+				marks.add(new Mark(mainX + i * (cell() + GAP), y, cell()));
+			}
+			grid(i, y, names[i], () -> {
+				formWorld = scope;
+				rebuildWidgets();
+			}, null);
+		}
+		y += ROW + 8;
+		grid(0, y, t("保存", "Save"), () -> {
+			if (formName.isBlank()) {
+				Sender.info(t("名字不能空", "The name cannot be empty"));
+				return;
+			}
+			current.name = formName.strip();
+			current.world = formWorld;
+			BotPanelClient.save();
+			closeForm();
+		}, null);
+		grid(1, y, t("取消", "Cancel"), this::closeForm, null);
+		grid(2, y, deleteText(), () -> {
+			if (confirmDelete) {
+				config().categories.remove(current);
+				BotPanelClient.save();
+				page = Page.BOTS;
+				closeForm();
+			} else {
+				confirmDelete = true;
+				rebuildWidgets();
+			}
+		}, t("里面的按钮会一起删掉", "Deletes the buttons in it too"));
+	}
+
+	private void closeForm() {
+		form = Form.NONE;
+		confirmDelete = false;
+		rebuildWidgets();
+	}
+
+	// ---- widgets ----
+
+	private int cell() {
+		return (mainWidth - (COLUMNS - 1) * GAP) / COLUMNS;
+	}
+
+	private int statusY() {
+		return top + panelHeight - 26;
+	}
+
+	private void grid(int index, int y, String text, Runnable action, String tooltip) {
+		int x = mainX + index % COLUMNS * (cell() + GAP);
+		button(text, x, y + index / COLUMNS * ROW, cell(), action, tooltip);
+	}
+
+	private void button(String text, int x, int y, int width, Runnable action) {
+		button(text, x, y, width, action, null);
+	}
+
+	private void button(String text, int x, int y, int width, Runnable action, String tooltip) {
+		Button.Builder builder = Button.builder(Component.literal(text), b -> action.run()).bounds(x, y, width, BUTTON);
+		if (tooltip != null && !tooltip.isBlank()) {
+			builder.tooltip(Tooltip.create(Component.literal(tooltip)));
+		}
+		addRenderableWidget(builder.build());
+	}
+
+	private EditBox box(String value, String hint, int x, int y, int width, int maxLength, java.util.function.Consumer<String> onChange) {
+		return box(value, hint, x, y, width, maxLength, BUTTON, onChange);
+	}
+
+	private EditBox box(String value, String hint, int x, int y, int width, int maxLength, int height, java.util.function.Consumer<String> onChange) {
+		EditBox box = new EditBox(font, x, y, width, height, Component.literal(hint));
+		box.setMaxLength(maxLength);
+		box.setValue(value);
+		if (!hint.isEmpty()) {
+			box.setHint(Component.literal("§8" + hint));
+		}
+		box.setResponder(onChange);
+		return addRenderableWidget(box);
+	}
+
+	private void label(String text, int x, int y) {
+		labels.add(new Label(text, x, y));
+	}
+
+	// ---- drawing and input ----
+
+	@Override
+	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+		graphics.fill(left, top, left + panelWidth, top + panelHeight, BACKGROUND);
+		graphics.outline(left, top, panelWidth, panelHeight, LINE);
+		int divider = left + navWidth + PAD + PAD / 2;
+		graphics.fill(divider, top + 1, divider + 1, top + panelHeight - 1, LINE);
+		graphics.fill(mainX, statusY() - 1, mainX + mainWidth, statusY(), LINE);
+	}
+
+	@Override
+	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+		super.extractRenderState(graphics, mouseX, mouseY, delta);
+		for (Label label : labels) {
+			graphics.text(font, label.text, label.x, label.y, LABEL, false);
+		}
+		for (Mark mark : marks) {
+			graphics.outline(mark.x, mark.y, mark.width, BUTTON, SELECTED);
+		}
+		graphics.text(font, fit(Sender.status()), mainX, statusY() + 3, LABEL, false);
+		graphics.text(font, fit(Sender.reply()), mainX, statusY() + 13, TEXT, false);
+	}
+
+	private String fit(String text) {
+		return font.width(text) <= mainWidth ? text : font.plainSubstrByWidth(text, mainWidth - 8) + "…";
+	}
+
+	@Override
+	public void tick() {
+		super.tick();
+		// Redraw the dots only when somebody joined or left: a rebuild would interrupt a click or a tooltip.
+		if (page == Page.BOTS && form == Form.NONE && !(getFocused() instanceof EditBox) && !onlineBots().equals(shownOnline)) {
+			rebuildWidgets();
+		}
+	}
+
+	@Override
+	public boolean keyPressed(KeyEvent event) {
+		if (!(getFocused() instanceof EditBox) && BotPanelClient.openKey().matches(event)) {
+			onClose();
+			return true;
+		}
+		return super.keyPressed(event);
+	}
+
+	@Override
+	public boolean isPauseScreen() {
+		return false;
+	}
+}
