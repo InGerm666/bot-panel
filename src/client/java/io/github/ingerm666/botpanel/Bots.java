@@ -2,9 +2,11 @@ package io.github.ingerm666.botpanel;
 
 import io.github.ingerm666.botpanel.PanelConfig.Point;
 import java.util.ArrayDeque;
+import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.BooleanSupplier;
@@ -140,8 +142,10 @@ final class Bots {
 					Lang.t("等你下车太久，没让假人上车", "Waited too long for you to dismount"), () -> player(bot, "mount")));
 			steps.add(new Step(() -> true, 1, "", () -> look(bot, pose)));
 		}
-		if (!pose.action.isBlank()) {
-			steps.add(new Step(() -> online(bot), ONLINE_TIMEOUT, missing, () -> player(bot, pose.action)));
+		if (!pose.steps.isEmpty()) {
+			steps.add(new Step(() -> online(bot), ONLINE_TIMEOUT, missing, () -> {
+			}));
+			addSteps(steps, bot, pose.steps);
 		}
 		JOBS.put(key(bot), steps);
 	}
@@ -154,6 +158,47 @@ final class Bots {
 		}
 		Sender.info(Lang.t("这里用不了 /player：没装 Carpet，或者你没有权限", "/player is not available here: no Carpet, or no permission"));
 		return false;
+	}
+
+	/** Runs the steps of a point on a bot that is already in the game. */
+	static void runSteps(Point point) {
+		if (!available()) {
+			return;
+		}
+		if (!online(point.bot)) {
+			Sender.info(point.bot + Lang.t(" 不在线", " is not online"));
+			return;
+		}
+		Deque<Step> steps = new ArrayDeque<>();
+		addSteps(steps, point.bot, point.steps);
+		JOBS.put(key(point.bot), steps);
+	}
+
+	private static void addSteps(Deque<Step> queue, String bot, List<String> lines) {
+		int extraDelay = 0;
+		for (String line : List.copyOf(lines)) {
+			if (Steps.isWait(line)) {
+				extraDelay += Steps.waitTicks(line);
+				continue;
+			}
+			Step step = new Step(() -> true, 1, "", () -> {
+				if (Steps.isRaw(line)) {
+					Sender.sendAll(List.of(line), bot);
+				} else {
+					player(bot, line);
+				}
+			});
+			step.delay += extraDelay;
+			extraDelay = 0;
+			queue.add(step);
+		}
+	}
+
+	/** "look at x y z" for the point under my crosshair, or null when there is none. */
+	static String lookStep() {
+		Vec3 target = lookTarget(Minecraft.getInstance().player);
+		return target == null ? null
+				: "look at " + Sender.number(target.x) + " " + Sender.number(target.y) + " " + Sender.number(target.z);
 	}
 
 	static void lookWhereILook(String bot) {
@@ -183,12 +228,8 @@ final class Bots {
 		}
 		Point pose = LAST.get(key(bot));
 		if (pose != null) {
-			// One-off clicks are not part of what the bot "does", so they are not remembered.
-			if (action.contains("continuous") || action.contains("interval")) {
-				pose.action = action;
-			} else if (action.equals("stop")) {
-				pose.action = "";
-			} else if (action.equals("mount")) {
+			Steps.record(pose.steps, action);
+			if (action.equals("mount")) {
 				pose.mount = true;
 			} else if (action.equals("dismount")) {
 				pose.mount = false;
@@ -244,7 +285,7 @@ final class Bots {
 		to.yaw = from.yaw;
 		to.pitch = from.pitch;
 		to.mount = from.mount;
-		to.action = from.action;
+		to.steps = new ArrayList<>(from.steps);
 		return to;
 	}
 }

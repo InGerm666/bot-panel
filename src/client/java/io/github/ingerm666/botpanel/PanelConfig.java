@@ -78,8 +78,10 @@ public final class PanelConfig {
 		public float yaw;
 		public float pitch;
 		public boolean mount;
-		/** Carpet action without the "/player name" part, e.g. "use continuous". May be empty. */
-		public String action = "";
+		/** Done in this order once the bot is in place. See {@link Steps} for the format. */
+		public List<String> steps = new ArrayList<>();
+		/** Written by 0.1.0, which knew a single action only. Moved into steps when loaded. */
+		private String action;
 	}
 
 	public List<String> botsIn(String worldKey) {
@@ -144,7 +146,12 @@ public final class PanelConfig {
 			if (point.world == null) point.world = "";
 			if (point.bot == null) point.bot = "";
 			if (point.dimension == null) point.dimension = "minecraft:overworld";
-			if (point.action == null) point.action = "";
+			if (point.steps == null) point.steps = new ArrayList<>();
+			point.steps.removeIf(s -> s == null || s.isBlank());
+			if (point.action != null && !point.action.isBlank()) {
+				point.steps.add(point.action);
+			}
+			point.action = null;
 		}
 	}
 

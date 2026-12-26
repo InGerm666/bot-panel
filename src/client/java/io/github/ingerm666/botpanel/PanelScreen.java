@@ -32,7 +32,7 @@ public final class PanelScreen extends Screen {
 
 	private enum Page { BOTS, POINTS, CATEGORY }
 
-	private enum Form { NONE, ENTRY, CATEGORY }
+	private enum Form { NONE, ENTRY, CATEGORY, STEPS, ADD_STEP }
 
 	private record Label(String text, int x, int y) {
 	}
@@ -60,6 +60,7 @@ public final class PanelScreen extends Screen {
 	private List<String> shownOnline = List.of();
 	private String newBot = "";
 	private String pointName = "";
+	private String customStep = "";
 
 	private Entry entry;
 	private boolean entryIsNew;
@@ -92,7 +93,7 @@ public final class PanelScreen extends Screen {
 		labels.clear();
 		marks.clear();
 		panelWidth = Math.min(width - 8, 400);
-		panelHeight = Math.min(height - 8, 232);
+		panelHeight = Math.min(height - 4, 236);
 		left = (width - panelWidth) / 2;
 		top = (height - panelHeight) / 2;
 		navWidth = Math.min(80, panelWidth / 4);
@@ -113,6 +114,10 @@ public final class PanelScreen extends Screen {
 			initEntryForm();
 		} else if (form == Form.CATEGORY) {
 			initCategoryForm();
+		} else if (form == Form.STEPS && selectedPoint != null) {
+			initSteps();
+		} else if (form == Form.ADD_STEP && selectedPoint != null) {
+			initAddStep();
 		} else if (page == Page.BOTS) {
 			initBots(bots);
 		} else if (page == Page.POINTS) {
@@ -222,8 +227,6 @@ public final class PanelScreen extends Screen {
 				t("只从看板里去掉名字，不影响游戏里的假人", "Only takes the name off the board"));
 
 		y += ROW + 2;
-		label(t("位置和朝向", "Place and view"), mainX, y);
-		y += 11;
 		grid(0, y, t("照我的样子召唤", "Spawn like me"), () -> withBot(Bots::spawnLikeMe),
 				t("用我现在的位置和朝向。已在线会先下线再过来；我在车上时，等我下车它就坐上去。",
 						"Uses my place and view. If it is online it moves here; if I am riding, it takes the seat once I get out."));
@@ -249,6 +252,23 @@ public final class PanelScreen extends Screen {
 		grid(6, y, t("停止动作", "Stop"), () -> act("stop"), null);
 		grid(7, y, t("潜行", "Sneak"), () -> act("sneak"), null);
 		grid(8, y, t("取消潜行", "Unsneak"), () -> act("unsneak"), null);
+		grid(9, y, t("扔出所有东西", "Drop everything"), () -> act("dropStack all"), t("背包、盔甲和副手全部扔出来", "Inventory, armor and off hand"));
+		grid(10, y, t("扔出手上这组", "Drop held stack"), () -> act("dropStack mainhand"), null);
+		grid(11, y, t("换到副手", "Swap hands"), () -> act("swapHands"), null);
+		hotbarRow(y + 4 * ROW, slot -> act("hotbar " + slot));
+	}
+
+	/** Nine small buttons that choose the held slot. */
+	private void hotbarRow(int y, java.util.function.IntConsumer choose) {
+		String text = t("手持", "Hold");
+		int start = font.width(text) + 5;
+		int w = (mainWidth - start - 8 * 2) / 9;
+		label(text, mainX, y + 5);
+		for (int i = 0; i < 9; i++) {
+			int slot = i + 1;
+			button(String.valueOf(slot), mainX + start + i * (w + 2), y, w, () -> choose.accept(slot),
+					t("手上换成快捷栏第 ", "Hold hotbar slot ") + slot + t(" 格", ""));
+		}
 	}
 
 	private List<String> onlineBots() {
@@ -268,17 +288,24 @@ public final class PanelScreen extends Screen {
 	}
 
 	private void actEvery(String action) {
-		int ticks;
+		int ticks = ticks();
+		if (ticks > 0) {
+			act(action + " interval " + ticks);
+		}
+	}
+
+	/** The number in the tick box, or 0 after telling the player it is not usable. */
+	private static int ticks() {
 		try {
-			ticks = Integer.parseInt(interval.strip());
+			int ticks = Integer.parseInt(interval.strip());
+			if (ticks > 0) {
+				return ticks;
+			}
 		} catch (NumberFormatException e) {
-			ticks = 0;
+			// Reported below.
 		}
-		if (ticks < 1) {
-			Sender.info(t("间隔要填大于 0 的整数", "The interval must be a whole number above 0"));
-			return;
-		}
-		act(action + " interval " + ticks);
+		Sender.info(t("tick 要填大于 0 的整数", "Ticks must be a whole number above 0"));
+		return 0;
 	}
 
 	private void addBot() {
@@ -333,7 +360,7 @@ public final class PanelScreen extends Screen {
 			pointName = selectedPoint == null ? "" : selectedPoint.name;
 		}
 		int y = top + PAD;
-		int rows = Math.max(1, (statusY() - y - 2 * ROW - 6) / ROW);
+		int rows = Math.max(1, (statusY() - y - 3 * ROW - 6) / ROW);
 		if (points.isEmpty()) {
 			label(t("这个世界还没有记录点。", "No points in this world yet."), mainX, y + 5);
 			label(t("去“假人”页点“存成记录点”。", "Use \"Save as point\" on the Bots page."), mainX, y + 17);
@@ -356,7 +383,7 @@ public final class PanelScreen extends Screen {
 				pointName = point.name;
 				confirmDelete = false;
 				rebuildWidgets();
-			});
+			}, null);
 		}
 		if (overflow) {
 			button(t("下一页", "Next page"), mainX, y + perPage * ROW, mainWidth, () -> {
@@ -365,15 +392,18 @@ public final class PanelScreen extends Screen {
 			});
 		}
 
-		y = statusY() - 2 * ROW - 3;
+		y = statusY() - 3 * ROW - 3;
 		grid(0, y, t("恢复假人", "Bring it back"), () -> {
 			if (!Bots.validName(selectedPoint.bot)) {
 				Sender.info(t("这个点里的假人名字不对", "The bot name in this point is not valid"));
 				return;
 			}
 			Bots.restore(selectedPoint);
-		}, t("召唤到这个点，朝向和动作都恢复", "Spawns it there with the same view and action"));
-		grid(1, y, t("换成我的位置", "Use my place"), () -> {
+		}, t("召唤到这个点，对好朝向，再依次做完操作", "Spawns it there, sets the view, then runs the steps"));
+		grid(1, y, t("只做操作", "Run steps"), () -> Bots.runSteps(selectedPoint),
+				t("不重新召唤，让在线的假人把操作做一遍", "Runs the steps on the bot without respawning it"));
+		grid(2, y, t("编辑操作", "Edit steps"), () -> openForm(Form.STEPS), null);
+		grid(3, y, t("换成我的位置", "Use my place"), () -> {
 			Point mine = Bots.myPose(selectedPoint.bot);
 			selectedPoint.dimension = mine.dimension;
 			selectedPoint.x = mine.x;
@@ -386,7 +416,7 @@ public final class PanelScreen extends Screen {
 			Sender.info(t("已更新：", "Updated: ") + selectedPoint.name);
 			rebuildWidgets();
 		}, null);
-		grid(2, y, deleteText(), () -> {
+		grid(4, y, deleteText(), () -> {
 			if (!confirmDelete) {
 				confirmDelete = true;
 			} else {
@@ -396,7 +426,7 @@ public final class PanelScreen extends Screen {
 			}
 			rebuildWidgets();
 		}, null);
-		y += ROW;
+		y += 2 * ROW;
 		int small = Math.min(56, mainWidth / 4);
 		box(pointName, t("名字", "Name"), mainX, y, mainWidth - small - GAP, 40, value -> pointName = value);
 		button(t("改名", "Rename"), mainX + mainWidth - small, y, small, () -> {
@@ -414,10 +444,125 @@ public final class PanelScreen extends Screen {
 		if (point.mount) {
 			text.append(t(" · 坐车", " · riding"));
 		}
-		if (!point.action.isBlank()) {
-			text.append(" · ").append(point.action);
+		if (!point.steps.isEmpty()) {
+			text.append(" · ").append(Steps.summary(point.steps));
 		}
 		return text.toString();
+	}
+
+	// ---- steps of a point ----
+
+	private void openForm(Form next) {
+		form = next;
+		gridPage = 0;
+		confirmDelete = false;
+		rebuildWidgets();
+	}
+
+	private void initSteps() {
+		List<String> steps = selectedPoint.steps;
+		int y = top + PAD;
+		label(selectedPoint.name + t("：到位后依次做", ": in order, once in place"), mainX, y);
+		y += 12;
+		int bottom = statusY() - ROW - 3;
+		int rows = Math.max(1, (bottom - y) / ROW);
+		boolean overflow = steps.size() > rows;
+		int perPage = overflow ? Math.max(1, rows - 1) : rows;
+		if (gridPage * perPage >= steps.size()) {
+			gridPage = 0;
+		}
+		if (steps.isEmpty()) {
+			label(t("还没有操作，点下面添加", "No steps yet, add one below"), mainX, y + 5);
+		}
+		int small = 18;
+		int wide = mainWidth - 3 * (small + 2);
+		int start = gridPage * perPage;
+		for (int i = start; i < Math.min(steps.size(), start + perPage); i++) {
+			int index = i;
+			int rowY = y + (i - start) * ROW;
+			label(font.plainSubstrByWidth((i + 1) + ". " + Steps.describe(steps.get(i)), wide - 4), mainX + 2, rowY + 5);
+			button("↑", mainX + wide + 2, rowY, small, () -> moveStep(index, index - 1));
+			button("↓", mainX + wide + small + 4, rowY, small, () -> moveStep(index, index + 1));
+			button("§c✕", mainX + wide + 2 * small + 6, rowY, small, () -> {
+				String removed = steps.remove(index);
+				BotPanelClient.save();
+				Sender.info(t("已删掉：", "Removed: ") + Steps.describe(removed));
+				rebuildWidgets();
+			});
+		}
+		if (overflow) {
+			button(t("下一页", "Next page"), mainX, y + perPage * ROW, mainWidth, () -> {
+				gridPage++;
+				rebuildWidgets();
+			});
+		}
+		grid(0, bottom, t("+ 添加操作", "+ Add step"), () -> openForm(Form.ADD_STEP), null);
+		grid(1, bottom, t("试一遍", "Try it"), () -> Bots.runSteps(selectedPoint),
+				t("让在线的假人把操作做一遍", "Runs the steps on the bot now"));
+		grid(2, bottom, t("返回", "Back"), () -> openForm(Form.NONE), null);
+	}
+
+	private void moveStep(int from, int to) {
+		List<String> steps = selectedPoint.steps;
+		if (to >= 0 && to < steps.size()) {
+			java.util.Collections.swap(steps, from, to);
+			BotPanelClient.save();
+			rebuildWidgets();
+		}
+	}
+
+	private void initAddStep() {
+		int y = top + PAD;
+		label(t("点一下就加到最后", "Click to add at the end"), mainX, y + 2);
+		box(interval, "20", mainX + mainWidth - 32, y - 1, 32, 5, 12, value -> interval = value);
+		label("tick", mainX + mainWidth - 36 - font.width("tick"), y + 2);
+		y += 14;
+		String[] simple = {"use once", "use continuous", "", "attack once", "attack continuous", "",
+				"stop", "sneak", "unsneak", "dropStack all", "dropStack mainhand", "swapHands", "mount", "dismount", "jump once"};
+		for (int i = 0; i < simple.length; i++) {
+			String step = simple[i];
+			if (!step.isEmpty()) {
+				grid(i, y, Steps.describe(step), () -> addStep(step), null);
+			}
+		}
+		grid(2, y, t("定时右键", "Use every…"), () -> addTimed("use interval "), t("间隔用右上角的 tick", "Uses the ticks at the top right"));
+		grid(5, y, t("定时左键", "Attack every…"), () -> addTimed("attack interval "), t("间隔用右上角的 tick", "Uses the ticks at the top right"));
+		grid(15, y, t("等一会儿", "Wait"), () -> addTimed("wait "), t("等右上角那么多 tick，20 tick 是 1 秒", "Waits the ticks at the top right, 20 is one second"));
+		grid(16, y, t("看我看的地方", "Look where I look"), () -> {
+			String look = Bots.lookStep();
+			if (look == null) {
+				Sender.info(t("准星没指着方块", "You are not looking at a block"));
+			} else {
+				addStep(look);
+			}
+		}, null);
+		grid(17, y, t("返回", "Back"), () -> openForm(Form.STEPS), null);
+		y += 6 * ROW;
+		hotbarRow(y, slot -> addStep("hotbar " + slot));
+		y += ROW;
+		int small = Math.min(56, mainWidth / 4);
+		box(customStep, t("自己写：/指令、!!指令", "Your own: /command"), mainX, y, mainWidth - small - GAP, 256, value -> customStep = value);
+		button(t("添加", "Add"), mainX + mainWidth - small, y, small, () -> {
+			if (!customStep.isBlank()) {
+				String step = customStep.strip();
+				customStep = "";
+				addStep(step);
+				rebuildWidgets();
+			}
+		});
+	}
+
+	private void addTimed(String prefix) {
+		int ticks = ticks();
+		if (ticks > 0) {
+			addStep(prefix + ticks);
+		}
+	}
+
+	private void addStep(String step) {
+		selectedPoint.steps.add(step);
+		BotPanelClient.save();
+		Sender.info(t("已加第 ", "Added step ") + selectedPoint.steps.size() + t(" 步：", ": ") + Steps.describe(step));
 	}
 
 	private String deleteText() {

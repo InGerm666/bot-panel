@@ -72,6 +72,21 @@ public class BotPanelClientTest implements FabricClientGameTest {
 
 			context.getInput().pressKey(InputConstants.KEY_V);
 			context.waitForScreen(null);
+
+			// A file written by 0.1.0 has one "action" instead of steps.
+			String key = context.computeOnClient(c -> "singleplayer/" + c.getSingleplayerServer().getWorldData().getLevelName());
+			writeConfig("""
+					{"language": "zh", "categories": [], "bots": {}, "points": [{"name": "old", "world": "%s", "bot": "sand",
+					"x": 1, "y": 2, "z": 3, "yaw": 4, "pitch": 5, "mount": false, "action": "use continuous"}]}
+					""".formatted(key));
+			context.getInput().pressKey(InputConstants.KEY_V);
+			context.waitForScreen(PanelScreen.class);
+			click(context, "记录点");
+			click(context, "编辑操作");
+			click(context, "+ 添加操作");
+			click(context, "跳一下");
+			String saved = readConfig().replaceAll("\\s", "");
+			check(saved.contains("\"steps\":[\"usecontinuous\",\"jumponce\"]") && !saved.contains("\"action\""), "old point was converted: " + saved);
 		}
 	}
 
@@ -103,6 +118,21 @@ public class BotPanelClientTest implements FabricClientGameTest {
 			check(dot > 0.999, "bot aims at my target, dot=" + dot);
 		});
 
+		// Held slot, off hand and dropping.
+		server.runCommand("item replace entity " + BOT + " hotbar.2 with diamond 5");
+		server.runCommand("item replace entity " + BOT + " inventory.4 with dirt 64");
+		server.runCommand("item replace entity " + BOT + " armor.head with iron_helmet");
+		click(context, "3");
+		context.waitTicks(5);
+		check(server.computeOnServer(s -> bot(s).getMainHandItem().getCount()) == 5, "bot holds slot 3");
+		click(context, "换到副手");
+		context.waitTicks(5);
+		check(server.computeOnServer(s -> bot(s).getOffhandItem().getCount()) == 5, "item moved to the off hand");
+		click(context, "扔出所有东西");
+		context.waitTicks(5);
+		check(server.computeOnServer(s -> bot(s).getInventory().isEmpty()), "bot dropped everything");
+		server.runCommand("kill @e[type=item]");
+
 		// Save, move away, restore by replacing the online bot.
 		click(context, "一直右键");
 		context.waitTicks(5);
@@ -112,6 +142,19 @@ public class BotPanelClientTest implements FabricClientGameTest {
 		server.runCommand("tp " + BOT + " ~5 ~ ~5 0 0");
 		click(context, "记录点");
 		context.takeScreenshot("4-points");
+		// Edit the steps of the point: wait, then drop everything.
+		click(context, "编辑操作");
+		context.takeScreenshot("4b-steps");
+		click(context, "+ 添加操作");
+		click(context, "等一会儿");
+		click(context, "扔出所有东西");
+		context.takeScreenshot("4c-add-step");
+		click(context, "返回");
+		context.takeScreenshot("4d-steps-after");
+		click(context, "返回");
+		server.runCommand("item replace entity " + BOT + " hotbar.2 with diamond 5");
+		context.waitTicks(3);
+
 		int oldId = server.computeOnServer(s -> bot(s).getId());
 		click(context, "恢复假人");
 		server.waitFor(s -> bot(s) != null && bot(s).getId() != oldId, 400);
@@ -121,6 +164,8 @@ public class BotPanelClientTest implements FabricClientGameTest {
 			check(Math.abs(Mth.wrapDegrees(bot(s).getYRot() - yaw)) < 0.5, "bot view is back: " + bot(s).getYRot() + " / " + yaw);
 		});
 		context.takeScreenshot("5-restored");
+		server.waitFor(s -> bot(s) != null && bot(s).getInventory().isEmpty(), 200);
+		check(server.computeOnServer(s -> bot(s).getInventory().getSelectedSlot()) == 2, "the point also restores the held slot");
 
 		// Minecart: I sit in it, the bot takes over once I get out.
 		server.runCommand("execute at @p run summon minecart ~ ~ ~ {Tags:[\"t\"]}");
@@ -135,6 +180,26 @@ public class BotPanelClientTest implements FabricClientGameTest {
 
 		click(context, "下线");
 		server.waitFor(s -> bot(s) == null, 200);
+	}
+
+	private static java.nio.file.Path configFile() {
+		return FabricLoader.getInstance().getConfigDir().resolve("bot-panel.json");
+	}
+
+	private static void writeConfig(String text) {
+		try {
+			java.nio.file.Files.writeString(configFile(), text);
+		} catch (java.io.IOException e) {
+			throw new java.io.UncheckedIOException(e);
+		}
+	}
+
+	private static String readConfig() {
+		try {
+			return java.nio.file.Files.readString(configFile());
+		} catch (java.io.IOException e) {
+			throw new java.io.UncheckedIOException(e);
+		}
 	}
 
 	private static void click(ClientGameTestContext context, String text) {
