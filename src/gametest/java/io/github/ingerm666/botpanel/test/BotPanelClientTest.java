@@ -202,6 +202,26 @@ public class BotPanelClientTest implements FabricClientGameTest {
 		server.waitFor(s -> haulers(s).isEmpty(), 600);
 		check(server.computeOnServer(s -> dirtOnGround(s)) == 0, "leaving drops nothing");
 
+		// Drop and stay. The bots come back with what they carried.
+		click(context, "全部生成");
+		server.waitFor(s -> haulers(s).size() == 4, 600);
+		context.waitTicks(40);
+		check(server.computeOnServer(s -> haulers(s).stream().mapToInt(b -> b.getInventory().countItem(net.minecraft.world.item.Items.DIRT)).sum()) == 100,
+				"they still carry everything");
+		click(context, "全部扔出");
+		server.waitFor(s -> dirtOnGround(s) + carried(s) == 100, 200);
+		context.waitTicks(100);
+		check(server.computeOnServer(s -> haulers(s).size()) == 4, "they stay after dropping");
+		System.out.println("PICKED UP AGAIN: " + server.computeOnServer(s -> haulers(s).stream().mapToInt(b -> b.getInventory().countItem(net.minecraft.world.item.Items.DIRT)).sum()));
+		context.takeScreenshot("9b-haul-dropped");
+		server.runCommand("kill @e[type=item]");
+		server.runCommand("clear @a");
+		for (int i = 1; i <= 4; i++) {
+			server.runCommand("item replace entity mover" + i + " inventory.4 with dirt " + (10 * i));
+		}
+		click(context, "全部消失");
+		server.waitFor(s -> haulers(s).isEmpty(), 600);
+
 		// Unload somewhere else: the items must come out where I am now.
 		server.runCommand("tp " + me(server) + " ~40 ~ ~");
 		context.waitTicks(20);

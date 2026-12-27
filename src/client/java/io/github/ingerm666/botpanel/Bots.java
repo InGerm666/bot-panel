@@ -198,6 +198,26 @@ final class Bots {
 		}
 	}
 
+	/** Every bot throws out everything where it stands and stays. A bot on its way in does so once it is there. */
+	static void dropAll(List<String> bots) {
+		if (!available()) {
+			return;
+		}
+		boolean any = false;
+		for (String bot : bots) {
+			if (!online(bot) && !JOBS.containsKey(key(bot))) {
+				continue;
+			}
+			any = true;
+			Step drop = new Step(() -> online(bot), ONLINE_TIMEOUT, bot + Lang.t(" 不在线", " is not online"),
+					() -> player(bot, "dropStack all"));
+			JOBS.computeIfAbsent(key(bot), k -> new ArrayDeque<>()).add(drop);
+		}
+		if (!any) {
+			Sender.info(Lang.t("他们都不在线", "None of them is online"));
+		}
+	}
+
 	/** Calls the bots to my place; each one throws out everything it carries and leaves. */
 	static void unload(List<String> bots) {
 		if (!available()) {

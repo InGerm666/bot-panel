@@ -165,7 +165,7 @@ public final class PanelScreen extends Screen {
 				rebuildWidgets();
 			});
 		}
-		button(t("+ 分类", "+ Category"), x, y + ROW * row, navWidth, () -> {
+		button(t("+ 分类", "+ Category"), x, top + panelHeight - PAD - BUTTON, navWidth, () -> {
 			Category added = new Category(t("新分类", "New"), world);
 			config().categories.add(added);
 			page = Page.CATEGORY;
@@ -294,8 +294,10 @@ public final class PanelScreen extends Screen {
 				t("全部下线，身上的东西留着", "They leave and keep their items"));
 		grid(2, y, t("生成并卸货", "Call and unload"), () -> Bots.unload(bots),
 				t("都到我这里来，扔出身上所有东西，然后消失", "They come to me, throw out everything and leave"));
+		grid(3, y, t("全部扔出", "Drop everything"), () -> Bots.dropAll(bots),
+				t("在线的假人原地扔出身上所有东西，不消失", "They throw out everything where they stand, and stay"));
 
-		y += ROW + 8;
+		y += 2 * ROW + 8;
 		if (haulName == null) {
 			haulName = config().haulName;
 			haulCount = String.valueOf(config().haulCount);
