@@ -47,6 +47,9 @@ public class BotPanelClientTest implements FabricClientGameTest {
 			});
 			context.clickScreenButton("添加");
 			context.takeScreenshot("2-bot-added");
+			click(context, "+");
+			context.takeScreenshot("2b-add-another");
+			click(context, "返回");
 
 			if (FabricLoader.getInstance().isModLoaded("carpet")) {
 				testBots(context, server);

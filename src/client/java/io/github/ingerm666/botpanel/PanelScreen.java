@@ -8,12 +8,13 @@ import io.github.ingerm666.botpanel.PanelConfig.Point;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.Button;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
 import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.network.chat.Component;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.Items;
 
 /** The board: pages on the left, buttons on the right, the last command and its reply at the bottom. */
 public final class PanelScreen extends Screen {
@@ -24,20 +25,11 @@ public final class PanelScreen extends Screen {
 	private static final int COLUMNS = 3;
 	private static final int COMMAND_ROWS = 5;
 
-	private static final int BACKGROUND = 0xF0181818;
-	private static final int LINE = 0xFF4A4A4A;
-	private static final int LABEL = 0xFFA8A8A8;
-	private static final int TEXT = 0xFFFFFFFF;
-	private static final int SELECTED = 0xFF55AAFF;
-
 	private enum Page { BOTS, HAUL, POINTS, CATEGORY }
 
-	private enum Form { NONE, ENTRY, CATEGORY, STEPS, ADD_STEP }
+	private enum Form { NONE, ENTRY, CATEGORY, STEPS, ADD_STEP, ADD_BOT }
 
 	private record Label(String text, int x, int y) {
-	}
-
-	private record Mark(int x, int y, int width) {
 	}
 
 	// Kept between openings, so the board comes back the way it was left.
@@ -48,7 +40,6 @@ public final class PanelScreen extends Screen {
 
 	private final String world = BotPanelClient.worldKey();
 	private final List<Label> labels = new ArrayList<>();
-	private final List<Mark> marks = new ArrayList<>();
 
 	private Form form = Form.NONE;
 	private boolean editing;
@@ -93,7 +84,6 @@ public final class PanelScreen extends Screen {
 	@Override
 	protected void init() {
 		labels.clear();
-		marks.clear();
 		panelWidth = Math.min(width - 8, 400);
 		panelHeight = Math.min(height - 4, 236);
 		left = (width - panelWidth) / 2;
@@ -120,6 +110,8 @@ public final class PanelScreen extends Screen {
 			initSteps();
 		} else if (form == Form.ADD_STEP && selectedPoint != null) {
 			initAddStep();
+		} else if (page == Page.BOTS && (form == Form.ADD_BOT || bots.isEmpty())) {
+			initAddBot(bots);
 		} else if (page == Page.BOTS) {
 			initBots(bots);
 		} else if (page == Page.HAUL) {
@@ -141,9 +133,9 @@ public final class PanelScreen extends Screen {
 	private void initNav(List<Category> categories) {
 		int x = left + PAD;
 		int y = top + PAD;
-		navButton(t("假人", "Bots"), x, y, page == Page.BOTS, () -> page = Page.BOTS);
-		navButton(t("搬运", "Haul"), x, y + ROW, page == Page.HAUL, () -> page = Page.HAUL);
-		navButton(t("记录点", "Points"), x, y + 2 * ROW, page == Page.POINTS, () -> page = Page.POINTS);
+		navButton(t("假人", "Bots"), x, y, Items.PLAYER_HEAD, page == Page.BOTS, () -> page = Page.BOTS);
+		navButton(t("搬运", "Haul"), x, y + ROW, Items.CHEST, page == Page.HAUL, () -> page = Page.HAUL);
+		navButton(t("记录点", "Points"), x, y + 2 * ROW, Items.LODESTONE, page == Page.POINTS, () -> page = Page.POINTS);
 
 		int slots = Math.max(1, (panelHeight - 2 * PAD) / ROW - 4);
 		boolean overflow = categories.size() > slots;
@@ -154,7 +146,8 @@ public final class PanelScreen extends Screen {
 		int row = 3;
 		for (int i = navOffset; i < Math.min(categories.size(), navOffset + shown); i++) {
 			int index = i;
-			navButton(categories.get(i).name, x, y + ROW * row++, page == Page.CATEGORY && category == i, () -> {
+			navButton(categories.get(i).name, x, y + ROW * row++,
+					categories.get(i).world.startsWith(PanelConfig.SINGLEPLAYER) ? Items.GRASS_BLOCK : Items.COMMAND_BLOCK, page == Page.CATEGORY && category == i, () -> {
 				page = Page.CATEGORY;
 				category = index;
 			});
@@ -175,10 +168,7 @@ public final class PanelScreen extends Screen {
 		});
 	}
 
-	private void navButton(String text, int x, int y, boolean selected, Runnable go) {
-		if (selected) {
-			marks.add(new Mark(x, y, navWidth));
-		}
+	private void navButton(String text, int x, int y, Item icon, boolean selected, Runnable go) {
 		button(text, x, y, navWidth, () -> {
 			go.run();
 			form = Form.NONE;
@@ -186,7 +176,7 @@ public final class PanelScreen extends Screen {
 			confirmDelete = false;
 			gridPage = 0;
 			rebuildWidgets();
-		});
+		}).nav().icon(icon).selected(selected);
 	}
 
 	// ---- bots ----
@@ -194,73 +184,108 @@ public final class PanelScreen extends Screen {
 	private void initBots(List<String> bots) {
 		int y = top + PAD;
 		shownOnline = onlineBots();
-		int slots = 4;
-		int arrow = 14;
+		int slots = 3;
+		int side = 18;
 		boolean overflow = bots.size() > slots;
 		if (botOffset >= bots.size()) {
 			botOffset = 0;
 		}
-		int chipSpace = overflow ? mainWidth - arrow - GAP : mainWidth;
+		int chipSpace = mainWidth - (overflow ? 2 : 1) * (side + GAP);
 		int chip = (chipSpace - (slots - 1) * GAP) / slots;
-		if (bots.isEmpty()) {
-			label(t("先在下面输入名字，添加一个假人", "Type a name below to add a bot"), mainX, y + 5);
-		}
 		for (int i = botOffset; i < Math.min(bots.size(), botOffset + slots); i++) {
 			String bot = bots.get(i);
-			int x = mainX + (i - botOffset) * (chip + GAP);
-			if (bot.equals(selectedBot)) {
-				marks.add(new Mark(x, y, chip));
-			}
-			button((Bots.online(bot) ? "§a● §r" : "§7○ §r") + bot, x, y, chip, () -> {
+			button((Bots.online(bot) ? "§a● §r" : "§7○ §r") + bot, mainX + (i - botOffset) * (chip + GAP), y, chip, () -> {
 				selectedBot = bot;
 				rebuildWidgets();
-			});
+			}).selected(bot.equals(selectedBot));
 		}
 		if (overflow) {
-			button("›", mainX + mainWidth - arrow, y, arrow, () -> {
+			button("›", mainX + mainWidth - 2 * side - GAP, y, side, () -> {
 				botOffset += slots;
 				rebuildWidgets();
-			});
+			}, t("更多假人", "More bots"));
 		}
+		button("+", mainX + mainWidth - side, y, side, () -> openForm(Form.ADD_BOT), t("添加或移除假人", "Add or remove a bot"));
 
-		y += ROW;
-		int small = Math.min(56, mainWidth / 4);
-		int boxWidth = mainWidth - 2 * (small + GAP);
-		box(newBot, t("新假人的名字", "New bot name"), mainX, y, boxWidth, 16, value -> newBot = value);
-		button(t("添加", "Add"), mainX + boxWidth + GAP, y, small, this::addBot);
-		button(t("移除", "Remove"), mainX + boxWidth + small + 2 * GAP, y, small, this::removeBot,
-				t("只从看板里去掉名字，不影响游戏里的假人", "Only takes the name off the board"));
-
-		y += ROW + 2;
+		y += ROW + 1;
+		label(t("位置", "Place"), mainX, y + 1);
+		y += 11;
 		grid(0, y, t("照我的样子召唤", "Spawn like me"), () -> withBot(Bots::spawnLikeMe),
 				t("用我现在的位置和朝向。已在线会先下线再过来；我在车上时，等我下车它就坐上去。",
-						"Uses my place and view. If it is online it moves here; if I am riding, it takes the seat once I get out."));
+						"Uses my place and view. If it is online it moves here; if I am riding, it takes the seat once I get out."))
+				.primary().icon(Items.ARMOR_STAND);
 		grid(1, y, t("看我看的地方", "Look where I look"), () -> withBot(Bots::lookWhereILook),
-				t("对准我准星指着的那个点", "Aims at the point under my crosshair"));
-		grid(2, y, t("存成记录点", "Save as point"), () -> withBot(this::savePoint), null);
-		grid(3, y, t("坐上旁边的车", "Ride nearest"), () -> act("mount"), null);
-		grid(4, y, t("下车", "Dismount"), () -> act("dismount"), null);
-		grid(5, y, t("下线", "Remove from game"), () -> act("kill"), null);
+				t("对准我准星指着的那个点", "Aims at the point under my crosshair")).icon(Items.ENDER_EYE);
+		grid(2, y, t("存成记录点", "Save as point"), () -> withBot(this::savePoint), null).icon(Items.LODESTONE);
+		action(3, y, t("坐上旁边的车", "Ride nearest"), "mount");
+		action(4, y, t("下车", "Dismount"), "dismount");
+		action(5, y, t("下线", "Remove from game"), "kill").danger();
 
-		y += 2 * ROW + 2;
+		y += 2 * ROW;
 		label(t("动作", "Actions"), mainX, y + 2);
 		String every = t("定时间隔 (tick)", "Interval (ticks)");
 		label(every, mainX + mainWidth - 36 - font.width(every), y + 2);
 		box(interval, "20", mainX + mainWidth - 32, y - 1, 32, 5, 12, value -> interval = value);
 		y += 13;
-		grid(0, y, t("右键一次", "Use once"), () -> act("use once"), null);
-		grid(1, y, t("一直右键", "Hold use"), () -> act("use continuous"), null);
-		grid(2, y, t("定时右键", "Use every…"), () -> actEvery("use"), null);
-		grid(3, y, t("左键一次", "Attack once"), () -> act("attack once"), null);
-		grid(4, y, t("一直左键", "Hold attack"), () -> act("attack continuous"), null);
-		grid(5, y, t("定时左键", "Attack every…"), () -> actEvery("attack"), null);
-		grid(6, y, t("停止动作", "Stop"), () -> act("stop"), null);
-		grid(7, y, t("潜行", "Sneak"), () -> act("sneak"), null);
-		grid(8, y, t("取消潜行", "Unsneak"), () -> act("unsneak"), null);
-		grid(9, y, t("扔出所有东西", "Drop everything"), () -> act("dropStack all"), t("背包、盔甲和副手全部扔出来", "Inventory, armor and off hand"));
-		grid(10, y, t("扔出手上这组", "Drop held stack"), () -> act("dropStack mainhand"), null);
-		grid(11, y, t("换到副手", "Swap hands"), () -> act("swapHands"), null);
-		hotbarRow(y + 4 * ROW, slot -> act("hotbar " + slot));
+		action(0, y, t("右键一次", "Use once"), "use once");
+		action(1, y, t("一直右键", "Hold use"), "use continuous");
+		grid(2, y, t("定时右键", "Use every…"), () -> actEvery("use"), null).icon(Items.CLOCK);
+		action(3, y, t("左键一次", "Attack once"), "attack once");
+		action(4, y, t("一直左键", "Hold attack"), "attack continuous");
+		grid(5, y, t("定时左键", "Attack every…"), () -> actEvery("attack"), null).icon(Items.CLOCK);
+		action(6, y, t("停止动作", "Stop"), "stop");
+		action(7, y, t("潜行", "Sneak"), "sneak");
+		action(8, y, t("取消潜行", "Unsneak"), "unsneak");
+
+		y += 3 * ROW;
+		label(t("物品", "Items"), mainX, y + 1);
+		y += 11;
+		grid(0, y, t("扔出所有东西", "Drop everything"), () -> act("dropStack all"),
+				t("背包、盔甲和副手全部扔出来", "Inventory, armor and off hand")).danger().icon(iconFor("dropStack all"));
+		action(1, y, t("扔出手上这组", "Drop held stack"), "dropStack mainhand");
+		action(2, y, t("换到副手", "Swap hands"), "swapHands");
+		hotbarRow(y + ROW, slot -> act("hotbar " + slot));
+	}
+
+	private FlatButton action(int index, int y, String text, String action) {
+		return grid(index, y, text, () -> act(action), null).icon(iconFor(action));
+	}
+
+	private static Item iconFor(String action) {
+		return switch (action) {
+			case "use once" -> Items.IRON_HOE;
+			case "use continuous" -> Items.DIAMOND_HOE;
+			case "attack once" -> Items.IRON_SWORD;
+			case "attack continuous" -> Items.DIAMOND_SWORD;
+			case "stop" -> Items.REDSTONE_BLOCK;
+			case "sneak" -> Items.LEATHER_BOOTS;
+			case "unsneak" -> Items.FEATHER;
+			case "dropStack all" -> Items.HOPPER;
+			case "dropStack mainhand" -> Items.DROPPER;
+			case "swapHands" -> Items.SHIELD;
+			case "mount" -> Items.MINECART;
+			case "dismount" -> Items.RAIL;
+			case "jump once" -> Items.SLIME_BALL;
+			case "kill" -> Items.BARRIER;
+			default -> null;
+		};
+	}
+
+	/** Shown by the + button, and right away while there is no bot yet. */
+	private void initAddBot(List<String> bots) {
+		int y = top + PAD;
+		int small = Math.min(56, mainWidth / 4);
+		label(t("新假人的名字", "Name of the new bot"), mainX, y + 1);
+		y += 12;
+		box(newBot, t("英文、数字、下划线", "Letters, digits and _"), mainX, y, mainWidth - small - GAP, 16, value -> newBot = value);
+		button(t("添加", "Add"), mainX + mainWidth - small, y, small, this::addBot).primary();
+		if (bots.isEmpty()) {
+			return;
+		}
+		y += ROW + 8;
+		button(t("把 ", "Take ") + selectedBot + t(" 从看板移除", " off the board"), mainX, y, 2 * cell() + GAP, this::removeBot,
+				t("只从看板里去掉名字，不影响游戏里的假人", "Only takes the name off the board")).danger();
+		grid(2, y, t("返回", "Back"), () -> openForm(Form.NONE), null);
 	}
 
 	/** Nine small buttons that choose the held slot. */
@@ -288,14 +313,16 @@ public final class PanelScreen extends Screen {
 		}
 		y += (bots.size() + COLUMNS - 1) / COLUMNS * 13 + 6;
 
-		grid(0, y, t("全部生成", "Call all"), () -> Bots.summon(bots),
-				t("都到我这里来，已经在线的也会过来", "All of them come to me, also those already online"));
-		grid(1, y, t("全部消失", "Send all away"), () -> Bots.dismiss(bots),
-				t("全部下线，身上的东西留着", "They leave and keep their items"));
-		grid(2, y, t("生成并卸货", "Call and unload"), () -> Bots.unload(bots),
-				t("都到我这里来，扔出身上所有东西，然后消失", "They come to me, throw out everything and leave"));
-		grid(3, y, t("全部扔出", "Drop everything"), () -> Bots.dropAll(bots),
-				t("在线的假人原地扔出身上所有东西，不消失", "They throw out everything where they stand, and stay"));
+		int half = (mainWidth - GAP) / 2;
+		int right = mainX + half + GAP;
+		button(t("全部生成", "Call all"), mainX, y, half, () -> Bots.summon(bots),
+				t("都到我这里来，已经在线的也会过来", "All of them come to me, also those already online")).primary().icon(Items.ARMOR_STAND);
+		button(t("全部消失", "Send all away"), right, y, half, () -> Bots.dismiss(bots),
+				t("全部下线，身上的东西留着", "They leave and keep their items")).icon(Items.ENDER_PEARL);
+		button(t("生成并卸货", "Call and unload"), mainX, y + ROW, half, () -> Bots.unload(bots),
+				t("都到我这里来，扔出身上所有东西，然后消失", "They come to me, throw out everything and leave")).danger().icon(Items.HOPPER);
+		button(t("全部扔出", "Drop everything"), right, y + ROW, half, () -> Bots.dropAll(bots),
+				t("在线的假人原地扔出身上所有东西，不消失", "They throw out everything where they stand, and stay")).danger().icon(Items.DROPPER);
 
 		y += 2 * ROW + 8;
 		if (haulName == null) {
@@ -376,18 +403,18 @@ public final class PanelScreen extends Screen {
 		if (bots.stream().noneMatch(name::equalsIgnoreCase)) {
 			bots.add(name);
 			selectedBot = name;
-			botOffset = (bots.size() - 1) / 4 * 4;
+			botOffset = (bots.size() - 1) / 3 * 3;
 			BotPanelClient.save();
 		}
 		newBot = "";
-		rebuildWidgets();
+		openForm(Form.NONE);
 	}
 
 	private void removeBot() {
 		withBot(bot -> {
 			config().botsIn(world).remove(bot);
 			BotPanelClient.save();
-			rebuildWidgets();
+			openForm(Form.NONE);
 		});
 	}
 
@@ -433,15 +460,12 @@ public final class PanelScreen extends Screen {
 		for (int i = start; i < Math.min(points.size(), start + perPage); i++) {
 			Point point = points.get(i);
 			int rowY = y + (i - start) * ROW;
-			if (point == selectedPoint) {
-				marks.add(new Mark(mainX, rowY, mainWidth));
-			}
 			button(describe(point), mainX, rowY, mainWidth, () -> {
 				selectedPoint = point;
 				pointName = point.name;
 				confirmDelete = false;
 				rebuildWidgets();
-			}, null);
+			}, null).selected(point == selectedPoint);
 		}
 		if (overflow) {
 			button(t("下一页", "Next page"), mainX, y + perPage * ROW, mainWidth, () -> {
@@ -457,10 +481,10 @@ public final class PanelScreen extends Screen {
 				return;
 			}
 			Bots.restore(selectedPoint);
-		}, t("召唤到这个点，对好朝向，再依次做完操作", "Spawns it there, sets the view, then runs the steps"));
+		}, t("召唤到这个点，对好朝向，再依次做完操作", "Spawns it there, sets the view, then runs the steps")).primary().icon(Items.ARMOR_STAND);
 		grid(1, y, t("只做操作", "Run steps"), () -> Bots.runSteps(selectedPoint),
-				t("不重新召唤，让在线的假人把操作做一遍", "Runs the steps on the bot without respawning it"));
-		grid(2, y, t("编辑操作", "Edit steps"), () -> openForm(Form.STEPS), null);
+				t("不重新召唤，让在线的假人把操作做一遍", "Runs the steps on the bot without respawning it")).icon(Items.REPEATER);
+		grid(2, y, t("编辑操作", "Edit steps"), () -> openForm(Form.STEPS), null).icon(Items.WRITABLE_BOOK);
 		grid(3, y, t("换成我的位置", "Use my place"), () -> {
 			Point mine = Bots.myPose(selectedPoint.bot);
 			selectedPoint.dimension = mine.dimension;
@@ -473,7 +497,7 @@ public final class PanelScreen extends Screen {
 			BotPanelClient.save();
 			Sender.info(t("已更新：", "Updated: ") + selectedPoint.name);
 			rebuildWidgets();
-		}, null);
+		}, null).icon(Items.COMPASS);
 		grid(4, y, deleteText(), () -> {
 			if (!confirmDelete) {
 				confirmDelete = true;
@@ -483,7 +507,7 @@ public final class PanelScreen extends Screen {
 				BotPanelClient.save();
 			}
 			rebuildWidgets();
-		}, null);
+		}, null).danger().icon(Items.LAVA_BUCKET);
 		y += 2 * ROW;
 		int small = Math.min(56, mainWidth / 4);
 		box(pointName, t("名字", "Name"), mainX, y, mainWidth - small - GAP, 40, value -> pointName = value);
@@ -554,7 +578,7 @@ public final class PanelScreen extends Screen {
 				rebuildWidgets();
 			});
 		}
-		grid(0, bottom, t("+ 添加操作", "+ Add step"), () -> openForm(Form.ADD_STEP), null);
+		grid(0, bottom, t("+ 添加操作", "+ Add step"), () -> openForm(Form.ADD_STEP), null).primary();
 		grid(1, bottom, t("试一遍", "Try it"), () -> Bots.runSteps(selectedPoint),
 				t("让在线的假人把操作做一遍", "Runs the steps on the bot now"));
 		grid(2, bottom, t("返回", "Back"), () -> openForm(Form.NONE), null);
@@ -580,12 +604,12 @@ public final class PanelScreen extends Screen {
 		for (int i = 0; i < simple.length; i++) {
 			String step = simple[i];
 			if (!step.isEmpty()) {
-				grid(i, y, Steps.describe(step), () -> addStep(step), null);
+				grid(i, y, Steps.describe(step), () -> addStep(step), null).icon(iconFor(step));
 			}
 		}
-		grid(2, y, t("定时右键", "Use every…"), () -> addTimed("use interval "), t("间隔用右上角的 tick", "Uses the ticks at the top right"));
-		grid(5, y, t("定时左键", "Attack every…"), () -> addTimed("attack interval "), t("间隔用右上角的 tick", "Uses the ticks at the top right"));
-		grid(15, y, t("等一会儿", "Wait"), () -> addTimed("wait "), t("等右上角那么多 tick，20 tick 是 1 秒", "Waits the ticks at the top right, 20 is one second"));
+		grid(2, y, t("定时右键", "Use every…"), () -> addTimed("use interval "), t("间隔用右上角的 tick", "Uses the ticks at the top right")).icon(Items.CLOCK);
+		grid(5, y, t("定时左键", "Attack every…"), () -> addTimed("attack interval "), t("间隔用右上角的 tick", "Uses the ticks at the top right")).icon(Items.CLOCK);
+		grid(15, y, t("等一会儿", "Wait"), () -> addTimed("wait "), t("等右上角那么多 tick，20 tick 是 1 秒", "Waits the ticks at the top right, 20 is one second")).icon(Items.CLOCK);
 		grid(16, y, t("看我看的地方", "Look where I look"), () -> {
 			String look = Bots.lookStep();
 			if (look == null) {
@@ -593,7 +617,7 @@ public final class PanelScreen extends Screen {
 			} else {
 				addStep(look);
 			}
-		}, null);
+		}, null).icon(Items.ENDER_EYE);
 		grid(17, y, t("返回", "Back"), () -> openForm(Form.STEPS), null);
 		y += 6 * ROW;
 		hotbarRow(y, slot -> addStep("hotbar " + slot));
@@ -696,7 +720,7 @@ public final class PanelScreen extends Screen {
 		y += COMMAND_ROWS * ROW + 1;
 		int columns = 5;
 		int w = (mainWidth - (columns - 1) * GAP) / columns;
-		button(t("保存", "Save"), mainX, y, w, () -> saveEntry(current));
+		button(t("保存", "Save"), mainX, y, w, () -> saveEntry(current)).primary();
 		button(t("取消", "Cancel"), mainX + (w + GAP), y, w, this::closeForm);
 		if (!entryIsNew) {
 			button("←", mainX + 2 * (w + GAP), y, w, () -> move(current, -1));
@@ -710,7 +734,7 @@ public final class PanelScreen extends Screen {
 					confirmDelete = true;
 					rebuildWidgets();
 				}
-			});
+			}).danger();
 		}
 	}
 
@@ -774,13 +798,10 @@ public final class PanelScreen extends Screen {
 				continue;
 			}
 			String scope = scopes[i];
-			if (formWorld.equals(scope)) {
-				marks.add(new Mark(mainX + i * (cell() + GAP), y, cell()));
-			}
 			grid(i, y, names[i], () -> {
 				formWorld = scope;
 				rebuildWidgets();
-			}, null);
+			}, null).selected(formWorld.equals(scope));
 		}
 		y += ROW + 8;
 		grid(0, y, t("保存", "Save"), () -> {
@@ -792,7 +813,7 @@ public final class PanelScreen extends Screen {
 			current.world = formWorld;
 			BotPanelClient.save();
 			closeForm();
-		}, null);
+		}, null).primary();
 		grid(1, y, t("取消", "Cancel"), this::closeForm, null);
 		grid(2, y, deleteText(), () -> {
 			if (confirmDelete) {
@@ -804,7 +825,7 @@ public final class PanelScreen extends Screen {
 				confirmDelete = true;
 				rebuildWidgets();
 			}
-		}, t("里面的按钮会一起删掉", "Deletes the buttons in it too"));
+		}, t("里面的按钮会一起删掉", "Deletes the buttons in it too")).danger();
 	}
 
 	private void closeForm() {
@@ -823,21 +844,21 @@ public final class PanelScreen extends Screen {
 		return top + panelHeight - 26;
 	}
 
-	private void grid(int index, int y, String text, Runnable action, String tooltip) {
+	private FlatButton grid(int index, int y, String text, Runnable action, String tooltip) {
 		int x = mainX + index % COLUMNS * (cell() + GAP);
-		button(text, x, y + index / COLUMNS * ROW, cell(), action, tooltip);
+		return button(text, x, y + index / COLUMNS * ROW, cell(), action, tooltip);
 	}
 
-	private void button(String text, int x, int y, int width, Runnable action) {
-		button(text, x, y, width, action, null);
+	private FlatButton button(String text, int x, int y, int width, Runnable action) {
+		return button(text, x, y, width, action, null);
 	}
 
-	private void button(String text, int x, int y, int width, Runnable action, String tooltip) {
-		Button.Builder builder = Button.builder(Component.literal(text), b -> action.run()).bounds(x, y, width, BUTTON);
+	private FlatButton button(String text, int x, int y, int width, Runnable action, String tooltip) {
+		FlatButton button = new FlatButton(x, y, width, BUTTON, text, action);
 		if (tooltip != null && !tooltip.isBlank()) {
-			builder.tooltip(Tooltip.create(Component.literal(tooltip)));
+			button.setTooltip(Tooltip.create(Component.literal(tooltip)));
 		}
-		addRenderableWidget(builder.build());
+		return addRenderableWidget(button);
 	}
 
 	private EditBox box(String value, String hint, int x, int y, int width, int maxLength, java.util.function.Consumer<String> onChange) {
@@ -845,7 +866,13 @@ public final class PanelScreen extends Screen {
 	}
 
 	private EditBox box(String value, String hint, int x, int y, int width, int maxLength, int height, java.util.function.Consumer<String> onChange) {
-		EditBox box = new EditBox(font, x, y, width, height, Component.literal(hint));
+		EditBox box = new EditBox(font, x, y, width, height, Component.literal(hint)) {
+			@Override
+			public void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+				super.extractWidgetRenderState(graphics, mouseX, mouseY, delta);
+				graphics.outline(getX(), getY(), getWidth(), getHeight(), isFocused() ? Theme.ACCENT : Theme.FIELD_BORDER);
+			}
+		};
 		box.setMaxLength(maxLength);
 		box.setValue(value);
 		if (!hint.isEmpty()) {
@@ -863,24 +890,21 @@ public final class PanelScreen extends Screen {
 
 	@Override
 	public void extractBackground(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
-		graphics.fill(left, top, left + panelWidth, top + panelHeight, BACKGROUND);
-		graphics.outline(left, top, panelWidth, panelHeight, LINE);
 		int divider = left + navWidth + PAD + PAD / 2;
-		graphics.fill(divider, top + 1, divider + 1, top + panelHeight - 1, LINE);
-		graphics.fill(mainX, statusY() - 1, mainX + mainWidth, statusY(), LINE);
+		graphics.fill(left, top, left + panelWidth, top + panelHeight, Theme.BACKGROUND);
+		graphics.fill(left, top, divider, top + panelHeight, Theme.SIDEBAR);
+		graphics.outline(left, top, panelWidth, panelHeight, Theme.LINE);
+		graphics.fill(mainX, statusY() - 1, mainX + mainWidth, statusY(), Theme.LINE);
 	}
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
 		super.extractRenderState(graphics, mouseX, mouseY, delta);
 		for (Label label : labels) {
-			graphics.text(font, label.text, label.x, label.y, LABEL, false);
+			graphics.text(font, label.text, label.x, label.y, Theme.LABEL, false);
 		}
-		for (Mark mark : marks) {
-			graphics.outline(mark.x, mark.y, mark.width, BUTTON, SELECTED);
-		}
-		graphics.text(font, fit(Sender.status()), mainX, statusY() + 3, LABEL, false);
-		graphics.text(font, fit(Sender.reply()), mainX, statusY() + 13, TEXT, false);
+		graphics.text(font, fit(Sender.status()), mainX, statusY() + 3, Theme.LABEL, false);
+		graphics.text(font, fit(Sender.reply()), mainX, statusY() + 13, Theme.TEXT, false);
 	}
 
 	private String fit(String text) {
