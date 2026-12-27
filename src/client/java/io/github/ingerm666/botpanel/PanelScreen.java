@@ -30,7 +30,7 @@ public final class PanelScreen extends Screen {
 	private static final int TEXT = 0xFFFFFFFF;
 	private static final int SELECTED = 0xFF55AAFF;
 
-	private enum Page { BOTS, POINTS, CATEGORY }
+	private enum Page { BOTS, HAUL, POINTS, CATEGORY }
 
 	private enum Form { NONE, ENTRY, CATEGORY, STEPS, ADD_STEP }
 
@@ -61,6 +61,8 @@ public final class PanelScreen extends Screen {
 	private String newBot = "";
 	private String pointName = "";
 	private String customStep = "";
+	private String haulName;
+	private String haulCount;
 
 	private Entry entry;
 	private boolean entryIsNew;
@@ -120,6 +122,8 @@ public final class PanelScreen extends Screen {
 			initAddStep();
 		} else if (page == Page.BOTS) {
 			initBots(bots);
+		} else if (page == Page.HAUL) {
+			initHaul();
 		} else if (page == Page.POINTS) {
 			initPoints();
 		} else {
@@ -138,15 +142,16 @@ public final class PanelScreen extends Screen {
 		int x = left + PAD;
 		int y = top + PAD;
 		navButton(t("假人", "Bots"), x, y, page == Page.BOTS, () -> page = Page.BOTS);
-		navButton(t("记录点", "Points"), x, y + ROW, page == Page.POINTS, () -> page = Page.POINTS);
+		navButton(t("搬运", "Haul"), x, y + ROW, page == Page.HAUL, () -> page = Page.HAUL);
+		navButton(t("记录点", "Points"), x, y + 2 * ROW, page == Page.POINTS, () -> page = Page.POINTS);
 
-		int slots = Math.max(1, (panelHeight - 2 * PAD) / ROW - 3);
+		int slots = Math.max(1, (panelHeight - 2 * PAD) / ROW - 4);
 		boolean overflow = categories.size() > slots;
 		int shown = overflow ? Math.max(1, slots - 1) : slots;
 		if (navOffset >= categories.size()) {
 			navOffset = 0;
 		}
-		int row = 2;
+		int row = 3;
 		for (int i = navOffset; i < Math.min(categories.size(), navOffset + shown); i++) {
 			int index = i;
 			navButton(categories.get(i).name, x, y + ROW * row++, page == Page.CATEGORY && category == i, () -> {
@@ -271,8 +276,59 @@ public final class PanelScreen extends Screen {
 		}
 	}
 
+	// ---- hauling ----
+
+	private void initHaul() {
+		List<String> bots = config().haulers();
+		shownOnline = onlineBots();
+		int y = top + PAD;
+		for (int i = 0; i < bots.size(); i++) {
+			String bot = bots.get(i);
+			label((Bots.online(bot) ? "§a● §f" : "§7○ ") + bot, mainX + i % COLUMNS * (cell() + GAP), y + 3 + i / COLUMNS * 13);
+		}
+		y += (bots.size() + COLUMNS - 1) / COLUMNS * 13 + 6;
+
+		grid(0, y, t("全部生成", "Call all"), () -> Bots.summon(bots),
+				t("都到我这里来，已经在线的也会过来", "All of them come to me, also those already online"));
+		grid(1, y, t("全部消失", "Send all away"), () -> Bots.dismiss(bots),
+				t("全部下线，身上的东西留着", "They leave and keep their items"));
+		grid(2, y, t("生成并卸货", "Call and unload"), () -> Bots.unload(bots),
+				t("都到我这里来，扔出身上所有东西，然后消失", "They come to me, throw out everything and leave"));
+
+		y += ROW + 8;
+		if (haulName == null) {
+			haulName = config().haulName;
+			haulCount = String.valueOf(config().haulCount);
+		}
+		int small = Math.min(56, mainWidth / 4);
+		int count = 24;
+		label(t("名字（后面自动加编号）和数量", "Name (a number is added) and count"), mainX, y);
+		y += 12;
+		int nameWidth = mainWidth - small - count - 2 * GAP;
+		box(haulName, "", mainX, y, nameWidth, 15, value -> haulName = value);
+		box(haulCount, "4", mainX + nameWidth + GAP, y, count, 1, value -> haulCount = value);
+		button(t("保存", "Save"), mainX + mainWidth - small, y, small, this::saveHaul);
+	}
+
+	private void saveHaul() {
+		String name = haulName.strip();
+		if (!Bots.validName(name + 1)) {
+			Sender.info(t("名字只能用英文、数字、下划线，最多 15 个字", "Use letters, digits and _ only, 15 at most"));
+			return;
+		}
+		if (!haulCount.matches("[1-9]")) {
+			Sender.info(t("数量填 1 到 9", "The count must be 1 to 9"));
+			return;
+		}
+		config().haulName = name;
+		config().haulCount = Integer.parseInt(haulCount);
+		BotPanelClient.save();
+		rebuildWidgets();
+	}
+
 	private List<String> onlineBots() {
-		return config().botsIn(world).stream().filter(Bots::online).toList();
+		List<String> shown = page == Page.HAUL ? config().haulers() : config().botsIn(world);
+		return shown.stream().filter(Bots::online).toList();
 	}
 
 	private void withBot(java.util.function.Consumer<String> action) {
@@ -833,7 +889,7 @@ public final class PanelScreen extends Screen {
 	public void tick() {
 		super.tick();
 		// Redraw the dots only when somebody joined or left: a rebuild would interrupt a click or a tooltip.
-		if (page == Page.BOTS && form == Form.NONE && !(getFocused() instanceof EditBox) && !onlineBots().equals(shownOnline)) {
+		if ((page == Page.BOTS || page == Page.HAUL) && form == Form.NONE && !(getFocused() instanceof EditBox) && !onlineBots().equals(shownOnline)) {
 			rebuildWidgets();
 		}
 	}

@@ -31,6 +31,9 @@ public final class PanelConfig {
 	/** Bot names by world key. */
 	public Map<String, List<String>> bots = new LinkedHashMap<>();
 	public List<Point> points = new ArrayList<>();
+	/** The hauling bots are called haulName1, haulName2, ... */
+	public String haulName = "mover";
+	public int haulCount = 4;
 
 	public static final class Category {
 		public String name = "";
@@ -84,6 +87,14 @@ public final class PanelConfig {
 		private String action;
 	}
 
+	public List<String> haulers() {
+		List<String> names = new ArrayList<>();
+		for (int i = 1; i <= haulCount; i++) {
+			names.add(haulName + i);
+		}
+		return names;
+	}
+
 	public List<String> botsIn(String worldKey) {
 		return bots.computeIfAbsent(worldKey, key -> new ArrayList<>());
 	}
@@ -127,6 +138,8 @@ public final class PanelConfig {
 		if (categories == null) categories = new ArrayList<>();
 		if (bots == null) bots = new LinkedHashMap<>();
 		if (points == null) points = new ArrayList<>();
+		if (haulName == null || !Bots.validName(haulName + 1)) haulName = "mover";
+		haulCount = Math.clamp(haulCount, 1, 9);
 		categories.removeIf(c -> c == null);
 		points.removeIf(p -> p == null);
 		bots.values().removeIf(list -> list == null);

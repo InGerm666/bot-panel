@@ -14,7 +14,25 @@ final class Sender {
 	private static String reply = "";
 	private static long lastSent;
 
+	/**
+	 * Vanilla servers kick players who are not operators for command spam: every line costs 20, one point is
+	 * forgiven per tick, and 200 is too much. Queued commands wait so that we stay well below that.
+	 */
+	private static final int LINE_COST = 20;
+	private static final int QUEUE_LIMIT = 140;
+	private static int heat;
+
 	private Sender() {
+	}
+
+	static void tick() {
+		if (heat > 0) {
+			heat--;
+		}
+	}
+
+	static boolean canQueue(int lines) {
+		return heat + lines * LINE_COST <= QUEUE_LIMIT;
 	}
 
 	static String status() {
@@ -51,6 +69,7 @@ final class Sender {
 		status = "> " + line;
 		reply = "";
 		lastSent = System.currentTimeMillis();
+		heat += LINE_COST;
 		if (line.startsWith("/")) {
 			player.connection.sendCommand(line.substring(1));
 		} else {

@@ -180,6 +180,65 @@ public class BotPanelClientTest implements FabricClientGameTest {
 
 		click(context, "下线");
 		server.waitFor(s -> bot(s) == null, 200);
+
+		testHauling(context, server);
+	}
+
+	private static void testHauling(ClientGameTestContext context, TestServerContext server) {
+		server.runCommand("kill @e[type=item]");
+		click(context, "搬运");
+		context.takeScreenshot("8-haul-offline");
+		click(context, "全部生成");
+		server.waitFor(s -> haulers(s).size() == 4, 600);
+		context.waitTicks(20);
+		context.takeScreenshot("9-haul-online");
+		server.runOnServer(s -> haulers(s).forEach(b ->
+				check(b.position().distanceTo(me(s).position()) < 5, b.getScoreboardName() + " is near me")));
+		for (int i = 1; i <= 4; i++) {
+			server.runCommand("item replace entity mover" + i + " inventory.4 with dirt " + (10 * i));
+			server.runCommand("item replace entity mover" + i + " hotbar.0 with diamond_pickaxe");
+		}
+		click(context, "全部消失");
+		server.waitFor(s -> haulers(s).isEmpty(), 600);
+		check(server.computeOnServer(s -> dirtOnGround(s)) == 0, "leaving drops nothing");
+
+		// Unload somewhere else: the items must come out where I am now.
+		server.runCommand("tp " + me(server) + " ~40 ~ ~");
+		context.waitTicks(20);
+		click(context, "生成并卸货");
+		server.waitFor(s -> dirtOnGround(s) + carried(s) >= 100 && haulers(s).isEmpty(), 1200);
+		context.waitTicks(100);
+		check(server.computeOnServer(s -> dirtOnGround(s) + carried(s)) == 100, "all items came out");
+		check(server.computeOnServer(s -> haulers(s).isEmpty()), "all haulers left");
+
+		// They must come back empty, also after an impatient double click.
+		server.runCommand("kill @e[type=item]");
+		click(context, "全部生成");
+		click(context, "全部生成");
+		context.waitTicks(200);
+		server.waitFor(s -> haulers(s).size() == 4, 1200);
+		server.runOnServer(s -> haulers(s).forEach(b ->
+				check(b.getInventory().isEmpty(), b.getScoreboardName() + " kept nothing")));
+		click(context, "全部消失");
+		server.waitFor(s -> haulers(s).isEmpty(), 600);
+	}
+
+	private static java.util.List<ServerPlayer> haulers(net.minecraft.server.MinecraftServer server) {
+		return server.getPlayerList().getPlayers().stream().filter(p -> p.getScoreboardName().toLowerCase(java.util.Locale.ROOT).startsWith("mover")).toList();
+	}
+
+	private static int carried(net.minecraft.server.MinecraftServer server) {
+		return me(server).getInventory().countItem(net.minecraft.world.item.Items.DIRT);
+	}
+
+	private static int dirtOnGround(net.minecraft.server.MinecraftServer server) {
+		int count = 0;
+		for (var entity : server.overworld().getAllEntities()) {
+			if (entity instanceof net.minecraft.world.entity.item.ItemEntity item && item.getItem().is(net.minecraft.world.item.Items.DIRT)) {
+				count += item.getItem().getCount();
+			}
+		}
+		return count;
 	}
 
 	private static java.nio.file.Path configFile() {
@@ -213,7 +272,7 @@ public class BotPanelClientTest implements FabricClientGameTest {
 
 	private static ServerPlayer me(net.minecraft.server.MinecraftServer server) {
 		return server.getPlayerList().getPlayers().stream()
-				.filter(p -> !p.getScoreboardName().equalsIgnoreCase(BOT)).findFirst().orElseThrow();
+				.filter(p -> !p.getScoreboardName().equalsIgnoreCase(BOT) && !p.getScoreboardName().toLowerCase(java.util.Locale.ROOT).startsWith("mover")).findFirst().orElseThrow();
 	}
 
 	private static ServerPlayer bot(net.minecraft.server.MinecraftServer server) {

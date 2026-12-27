@@ -6,6 +6,7 @@ import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,7 +26,7 @@ final class Bots {
 
 	/** What the board last told each bot to do. This is what "save as point" stores. */
 	private static final Map<String, Point> LAST = new HashMap<>();
-	private static final Map<String, Deque<Step>> JOBS = new HashMap<>();
+	private static final Map<String, Deque<Step>> JOBS = new LinkedHashMap<>();
 
 	private static final class Step {
 		final BooleanSupplier ready;
@@ -33,6 +34,8 @@ final class Bots {
 		final String onTimeout;
 		int ticksLeft;
 		int delay = STEP_DELAY;
+		/** Commands this step sends at once. */
+		int lines = 1;
 
 		Step(BooleanSupplier ready, int timeout, String onTimeout, Runnable action) {
 			this.ready = ready;
@@ -46,6 +49,7 @@ final class Bots {
 	}
 
 	static void tick(Minecraft client) {
+		Sender.tick();
 		if (client.player == null) {
 			JOBS.clear();
 			LAST.clear();
@@ -59,8 +63,10 @@ final class Bots {
 			} else if (step.delay > 0) {
 				step.delay--;
 			} else if (step.ready.getAsBoolean()) {
-				steps.poll();
-				step.action.run();
+				if (Sender.canQueue(step.lines)) {
+					steps.poll();
+					step.action.run();
+				}
 			} else if (--step.ticksLeft <= 0) {
 				Sender.info(step.onTimeout);
 				it.remove();
@@ -124,11 +130,11 @@ final class Bots {
 		LAST.put(key(bot), pose);
 
 		if (online(bot)) {
-			player(bot, "kill");
+			steps.add(now(() -> player(bot, "kill")));
 			steps.add(new Step(() -> !online(bot), ONLINE_TIMEOUT,
 					bot + Lang.t(" 没有下线，停在这一步", " did not leave, stopped here"), () -> spawn(pose)));
 		} else {
-			spawn(pose);
+			steps.add(now(() -> spawn(pose)));
 		}
 
 		String missing = bot + Lang.t(" 没有上线，看聊天栏里服务器的回复", " did not join, check the server's reply in chat");
@@ -148,6 +154,67 @@ final class Bots {
 			addSteps(steps, bot, pose.steps);
 		}
 		JOBS.put(key(bot), steps);
+	}
+
+	private static Step now(Runnable action) {
+		Step step = new Step(() -> true, 1, "", action);
+		step.delay = 0;
+		return step;
+	}
+
+	/** Calls the bots to my place, wherever they were. */
+	static void summon(List<String> bots) {
+		if (available()) {
+			bots.forEach(Bots::summon);
+		}
+	}
+
+	private static void summon(String bot) {
+		Point pose = myPose(bot);
+		pose.mount = false;
+		restore(pose);
+	}
+
+	/** Takes the bots offline, also those that are still on their way in. They keep their items. */
+	static void dismiss(List<String> bots) {
+		if (!available()) {
+			return;
+		}
+		boolean any = false;
+		for (String bot : bots) {
+			boolean coming = JOBS.remove(key(bot)) != null;
+			if (!coming && !online(bot)) {
+				continue;
+			}
+			any = true;
+			Deque<Step> steps = new ArrayDeque<>();
+			Step leave = new Step(() -> online(bot), ONLINE_TIMEOUT, bot + Lang.t(" 不在线", " is not online"), () -> player(bot, "kill"));
+			leave.delay = coming ? STEP_DELAY : 0;
+			steps.add(leave);
+			JOBS.put(key(bot), steps);
+		}
+		if (!any) {
+			Sender.info(Lang.t("他们都不在线", "None of them is online"));
+		}
+	}
+
+	/** Calls the bots to my place; each one throws out everything it carries and leaves. */
+	static void unload(List<String> bots) {
+		if (!available()) {
+			return;
+		}
+		for (String bot : bots) {
+			summon(bot);
+			// Both at once: a bot that stays after dropping would pick the items up again and take them along.
+			Step drop = new Step(() -> online(bot), ONLINE_TIMEOUT,
+					bot + Lang.t(" 没有上线，看聊天栏里服务器的回复", " did not join, check the server's reply in chat"), () -> {
+				player(bot, "dropStack all");
+				player(bot, "kill");
+			});
+			drop.lines = 2;
+			drop.delay = 2 * STEP_DELAY;
+			JOBS.get(key(bot)).add(drop);
+		}
 	}
 
 	/** The server only tells the client about commands it may use, so a missing /player means it cannot work here. */
