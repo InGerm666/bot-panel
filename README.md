@@ -14,9 +14,12 @@
 - **物品**：切换手持的格子、换到副手、扔出手上这组或所有东西。
 - **搬运**：一组假人（默认 4 个）一键全部生成、全部消失、全部扔出，或者生成并卸货：来到你身边，扔出所有东西，然后消失。名字和数量可以改。
 - **记录点**：把假人的位置、朝向和一串操作存下来，下次一键恢复。操作可以在看板里增删、排序，中间可以加等待。每个世界、每个服务器分开存。
+- **开关**：别的 mod 里不常用、又不想设快捷键的功能，放在一页里点一下开、再点一下关，开着的会亮。支持 [Tweakeroo](https://modrinth.com/mod/tweakeroo)、[TweakerMore](https://modrinth.com/mod/tweakermore) 和 [MiniHUD](https://modrinth.com/mod/minihud)，装了哪个就显示哪个的按钮，都没装就没有这一页。
 - **自己的指令**：在看板里加按钮、改名、排序、分类。一个按钮可以依次执行多条指令。
 
 ![搬运页](docs/haul.png)
+
+![开关页](docs/switches.png)
 
 ![编辑记录点的操作](docs/steps.png)
 
@@ -47,7 +50,7 @@
 ./gradlew build
 ```
 
-`./gradlew runClientGameTest` 会启动一个测试客户端，真的去点看板。把 Carpet 的 jar 放进 `libs-test/`，假人部分也会一起测。
+`./gradlew runClientGameTest` 会启动一个测试客户端，真的去点看板。把 Carpet 的 jar 放进 `libs-test/`，假人部分也会一起测；再放上 malilib、Tweakeroo、TweakerMore、MiniHUD、Litematica 和 Item Scroller，开关页也会测。
 
 ## License
 

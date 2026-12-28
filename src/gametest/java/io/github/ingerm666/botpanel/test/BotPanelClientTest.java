@@ -55,6 +55,12 @@ public class BotPanelClientTest implements FabricClientGameTest {
 				testBots(context, server);
 			}
 
+			if (FabricLoader.getInstance().isModLoaded("tweakermore")) {
+				testSwitches(context, server);
+			} else {
+				check(!hasButton(context, "开关"), "no switches page without the mods");
+			}
+
 			server.runCommand("gamerule advance_time true");
 			server.runCommand("gamerule advance_weather true");
 			click(context, "单人创造");
@@ -244,6 +250,89 @@ public class BotPanelClientTest implements FabricClientGameTest {
 				check(b.getInventory().isEmpty(), b.getScoreboardName() + " kept nothing")));
 		click(context, "全部消失");
 		server.waitFor(s -> haulers(s).isEmpty(), 600);
+	}
+
+	private static final String TWEAKEROO = "fi.dy.masa.tweakeroo.config.FeatureToggle";
+	private static final String TWEAKERMORE = "me.fallenbreath.tweakermore.config.TweakerMoreConfigs";
+	private static final String MINIHUD = "fi.dy.masa.minihud.config.RendererToggle";
+
+	/** Needs Tweakeroo, TweakerMore, MiniHUD, Litematica, Item Scroller and malilib in libs-test/. */
+	private static void testSwitches(ClientGameTestContext context, TestServerContext server) {
+		click(context, "开关");
+		context.takeScreenshot("10-switches-off");
+		String[][] all = {
+				{"自动换工具", TWEAKEROO, "TWEAK_TOOL_SWITCH"}, {"经验修补", TWEAKEROO, "TWEAK_REPAIR_MODE"}, {"夜视", TWEAKEROO, "TWEAK_GAMMA_OVERRIDE"},
+				{"灵活放置", TWEAKEROO, "TWEAK_FLEXIBLE_BLOCK_PLACEMENT"}, {"中继器调档", TWEAKEROO, "TWEAK_AFTER_CLICKER"}, {"照投影放", TWEAKERMORE, "SCHEMATIC_PRO_PLACE"},
+				{"拿投影材料", TWEAKERMORE, "AUTO_COLLECT_MATERIAL_LIST_ITEM"}, {"放回箱子", TWEAKERMORE, "AUTO_PUT_BACK_EXISTED_ITEM"},
+				{"装满箱子", TWEAKERMORE, "AUTO_FILL_CONTAINER"}, {"清空箱子", TWEAKERMORE, "AUTO_CLEAN_CONTAINER"},
+				{"潜影盒内容", TWEAKERMORE, "SHULKER_BOX_ITEM_CONTENT_HINT"}, {"亮度", MINIHUD, "OVERLAY_LIGHT_LEVEL"}, {"史莱姆区块", MINIHUD, "OVERLAY_SLIME_CHUNKS_OVERLAY"},
+				{"村民附魔书", MINIHUD, "OVERLAY_VILLAGER_INFO"}, {"活塞顺序", TWEAKERMORE, "PISTORDER"}};
+		for (String[] one : all) {
+			boolean before = isOn(context, one);
+			click(context, one[0]);
+			check(isOn(context, one) != before, one[0] + " changes");
+			click(context, one[0]);
+			check(isOn(context, one) == before, one[0] + " changes back");
+		}
+		click(context, "全部关掉");
+		for (String[] one : all) {
+			check(!isOn(context, one), one[0] + " is off");
+		}
+
+		// Of the container features only the last one stays on, and the corner of the screen names it.
+		for (int i = 6; i <= 9; i++) {
+			click(context, all[i][0]);
+			for (int j = 6; j <= 9; j++) {
+				check(isOn(context, all[j]) == (i == j), all[j][0] + " after turning on " + all[i][0]);
+			}
+		}
+		check(isOn(context, new String[]{"", TWEAKERMORE, "CONTAINER_PROCESSOR_HINT"}), "the reminder is on");
+		click(context, "自动换工具");
+		click(context, "中继器调档");
+		context.getInput().setCursorPos(450, 385);
+		context.waitTicks(3);
+		context.takeScreenshot("11-switches-on");
+
+		// The switch really works: opening a chest throws out what is in it.
+		context.getInput().pressKey(InputConstants.KEY_V);
+		context.waitForScreen(null);
+		context.waitTicks(5);
+		context.takeScreenshot("12-reminder");
+		server.runCommand("clear @a");
+		server.runCommand("kill @e[type=item]");
+		server.runOnServer(s -> {
+			ServerPlayer me = me(s);
+			var pos = me.blockPosition().relative(me.getDirection(), 2);
+			var level = s.overworld();
+			level.setBlockAndUpdate(pos, net.minecraft.world.level.block.Blocks.CHEST.defaultBlockState());
+			var chest = (net.minecraft.world.level.block.entity.ChestBlockEntity) level.getBlockEntity(pos);
+			chest.setItem(0, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIRT, 64));
+			chest.setItem(5, new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.DIRT, 36));
+			me.openMenu(chest);
+		});
+		server.waitFor(s -> dirtOnGround(s) + carried(s) == 100, 200);
+		context.waitForScreen(null);
+
+		context.getInput().pressKey(InputConstants.KEY_V);
+		context.waitForScreen(PanelScreen.class);
+		click(context, "全部关掉");
+		check(!isOn(context, all[9]) && !isOn(context, all[0]), "everything is off again");
+	}
+
+	private static boolean isOn(ClientGameTestContext context, String[] option) {
+		return context.computeOnClient(client -> {
+			try {
+				Object value = Class.forName(option[1]).getField(option[2]).get(null);
+				return (Boolean) Class.forName("fi.dy.masa.malilib.config.IConfigBoolean").getMethod("getBooleanValue").invoke(value);
+			} catch (ReflectiveOperationException e) {
+				throw new AssertionError(e);
+			}
+		});
+	}
+
+	private static boolean hasButton(ClientGameTestContext context, String text) {
+		return context.computeOnClient(client -> client.gui.screen().children().stream()
+				.anyMatch(c -> c instanceof net.minecraft.client.gui.components.AbstractWidget w && w.getMessage().getString().equals(text)));
 	}
 
 	private static java.util.List<ServerPlayer> haulers(net.minecraft.server.MinecraftServer server) {

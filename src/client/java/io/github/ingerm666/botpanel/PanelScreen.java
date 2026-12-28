@@ -6,7 +6,9 @@ import io.github.ingerm666.botpanel.PanelConfig.Category;
 import io.github.ingerm666.botpanel.PanelConfig.Entry;
 import io.github.ingerm666.botpanel.PanelConfig.Point;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
@@ -25,7 +27,7 @@ public final class PanelScreen extends Screen {
 	private static final int COLUMNS = 3;
 	private static final int COMMAND_ROWS = 5;
 
-	private enum Page { BOTS, HAUL, POINTS, CATEGORY }
+	private enum Page { BOTS, HAUL, POINTS, SWITCHES, CATEGORY }
 
 	private enum Form { NONE, ENTRY, CATEGORY, STEPS, ADD_STEP, ADD_BOT }
 
@@ -40,6 +42,8 @@ public final class PanelScreen extends Screen {
 
 	private final String world = BotPanelClient.worldKey();
 	private final List<Label> labels = new ArrayList<>();
+	/** What the switches do, shown at the bottom while the mouse is on one. */
+	private final Map<FlatButton, String> hints = new HashMap<>();
 
 	private Form form = Form.NONE;
 	private boolean editing;
@@ -84,6 +88,7 @@ public final class PanelScreen extends Screen {
 	@Override
 	protected void init() {
 		labels.clear();
+		hints.clear();
 		panelWidth = Math.min(width - 8, 400);
 		panelHeight = Math.min(height - 4, 236);
 		left = (width - panelWidth) / 2;
@@ -118,6 +123,8 @@ public final class PanelScreen extends Screen {
 			initHaul();
 		} else if (page == Page.POINTS) {
 			initPoints();
+		} else if (page == Page.SWITCHES) {
+			initSwitches();
 		} else {
 			initCategory(categories.get(category));
 		}
@@ -137,13 +144,17 @@ public final class PanelScreen extends Screen {
 		navButton(t("搬运", "Haul"), x, y + ROW, Items.CHEST, page == Page.HAUL, () -> page = Page.HAUL);
 		navButton(t("记录点", "Points"), x, y + 2 * ROW, Items.LODESTONE, page == Page.POINTS, () -> page = Page.POINTS);
 
-		int slots = Math.max(1, (panelHeight - 2 * PAD) / ROW - 4);
+		int row = 3;
+		if (!Switches.groups().isEmpty()) {
+			navButton(t("开关", "Switches"), x, y + ROW * row++, Items.LEVER, page == Page.SWITCHES, () -> page = Page.SWITCHES);
+		}
+
+		int slots = Math.max(1, (panelHeight - 2 * PAD) / ROW - 1 - row);
 		boolean overflow = categories.size() > slots;
 		int shown = overflow ? Math.max(1, slots - 1) : slots;
 		if (navOffset >= categories.size()) {
 			navOffset = 0;
 		}
-		int row = 3;
 		for (int i = navOffset; i < Math.min(categories.size(), navOffset + shown); i++) {
 			int index = i;
 			navButton(categories.get(i).name, x, y + ROW * row++,
@@ -651,6 +662,32 @@ public final class PanelScreen extends Screen {
 		return confirmDelete ? t("§c再点一次删除", "§cClick again") : t("删除", "Delete");
 	}
 
+	// ---- switches of other mods ----
+
+	private void initSwitches() {
+		int y = top + PAD;
+		// The top right corner stays empty: TweakerMore draws its reminder over it.
+		label(t("开着 ", "On: ") + Switches.countOn() + t(" 个", ""), mainX + cell() + GAP + 4, y + 5);
+		grid(0, y, t("全部关掉", "All off"), () -> {
+			Switches.allOff();
+			rebuildWidgets();
+		}, null).danger();
+		y += ROW - 2;
+		for (Switches.Group group : Switches.groups()) {
+			label(group.name(), mainX, y + 1);
+			y += 11;
+			int index = 0;
+			for (Switches.Switch option : group.switches()) {
+				FlatButton button = grid(index++, y, option.name(), () -> {
+					Switches.toggle(group, option);
+					rebuildWidgets();
+				}, null).icon(option.icon()).toggle(option.on(), option.risky());
+				hints.put(button, option.hint());
+			}
+			y += (index + COLUMNS - 1) / COLUMNS * ROW;
+		}
+	}
+
 	// ---- custom buttons ----
 
 	private void initCategory(Category current) {
@@ -903,8 +940,17 @@ public final class PanelScreen extends Screen {
 		for (Label label : labels) {
 			graphics.text(font, label.text, label.x, label.y, Theme.LABEL, false);
 		}
-		graphics.text(font, fit(Sender.status()), mainX, statusY() + 3, Theme.LABEL, false);
-		graphics.text(font, fit(Sender.reply()), mainX, statusY() + 13, Theme.TEXT, false);
+		String first = Sender.status();
+		String second = Sender.reply();
+		for (Map.Entry<FlatButton, String> hint : hints.entrySet()) {
+			if (hint.getKey().isHoveredOrFocused()) {
+				String[] lines = hint.getValue().split("\n");
+				first = lines[0];
+				second = lines.length > 1 ? lines[1] : "";
+			}
+		}
+		graphics.text(font, fit(first), mainX, statusY() + 3, Theme.LABEL, false);
+		graphics.text(font, fit(second), mainX, statusY() + 13, Theme.TEXT, false);
 	}
 
 	private String fit(String text) {

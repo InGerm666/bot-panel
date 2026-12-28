@@ -16,6 +16,8 @@ final class Theme {
 	static final int DANGER = 0xFF4A262C;
 	static final int DANGER_HOVER = 0xFF6A343D;
 	static final int DANGER_TEXT = 0xFFF7C1C1;
+	static final int RISKY = 0xFF8A2F3A;
+	static final int RISKY_HOVER = 0xFFA63A47;
 	static final int FIELD_BORDER = 0xFF3B4252;
 
 	private Theme() {

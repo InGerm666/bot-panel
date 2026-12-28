@@ -20,6 +20,8 @@ final class FlatButton extends Button {
 	private ItemStack icon = ItemStack.EMPTY;
 	private boolean nav;
 	private boolean selected;
+	/** Shown at the right edge, for buttons that turn something on and off. */
+	private String state = "";
 
 	FlatButton(int x, int y, int width, int height, String text, Runnable action) {
 		super(x, y, width, height, Component.literal(text), b -> action.run(), DEFAULT_NARRATION);
@@ -44,6 +46,18 @@ final class FlatButton extends Button {
 		hoverFill = Theme.DANGER_HOVER;
 		textColor = Theme.DANGER_TEXT;
 		return this;
+	}
+
+	/** Lit while it is on: green, or red for what can cost items when it is forgotten. */
+	FlatButton toggle(boolean on, boolean risky) {
+		state = on ? Lang.t("开", "on") : Lang.t("关", "off");
+		if (on && risky) {
+			fill = Theme.RISKY;
+			hoverFill = Theme.RISKY_HOVER;
+			textColor = Theme.PRIMARY_TEXT;
+			return this;
+		}
+		return on ? primary() : this;
 	}
 
 	/** Left-aligned and without a box, for the list of pages. */
@@ -73,13 +87,19 @@ final class FlatButton extends Button {
 		Font font = Minecraft.getInstance().font;
 		int textWidth = font.width(getMessage());
 		int space = width - 2 * MARGIN;
+		if (!state.isEmpty()) {
+			int stateWidth = font.width(state);
+			int stateColor = textColor == Theme.TEXT ? Theme.LABEL : textColor;
+			graphics.text(font, state, x + width - MARGIN - 1 - stateWidth, y + (height - 8) / 2, stateColor, false);
+			space -= stateWidth + ICON_GAP;
+		}
 		int iconWidth = icon.isEmpty() || textWidth + ICON + ICON_GAP > space ? 0 : ICON + ICON_GAP;
 		if (textWidth > space) {
 			// Too long even without the icon: the game scrolls it.
 			extractScrollingStringOverContents(graphics.textRendererForWidget(this, GuiGraphicsExtractor.HoveredTextEffects.NONE), getMessage(), MARGIN);
 			return;
 		}
-		int start = nav ? x + 7 : x + (width - iconWidth - textWidth) / 2;
+		int start = nav ? x + 7 : !state.isEmpty() ? x + MARGIN + 1 : x + (width - iconWidth - textWidth) / 2;
 		if (iconWidth > 0) {
 			graphics.pose().pushMatrix();
 			graphics.pose().translate(start, y + (height - ICON) / 2f);
