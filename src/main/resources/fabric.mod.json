@@ -10,6 +10,9 @@
 	"entrypoints": {
 		"client": ["io.github.ingerm666.botpanel.BotPanelClient"]
 	},
+	"mixins": [
+		{"config": "bot-panel.client.mixins.json", "environment": "client"}
+	],
 	"depends": {
 		"fabricloader": ">=0.19.5",
 		"minecraft": "~26.3",

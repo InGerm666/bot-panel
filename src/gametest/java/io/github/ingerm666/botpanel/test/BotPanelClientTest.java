@@ -125,6 +125,26 @@ public class BotPanelClientTest implements FabricClientGameTest {
 		type(context, 0, "20");
 		context.waitTicks(10);
 
+		// A slow world must not slow me down.
+		type(context, 0, "2");
+		context.waitTicks(10);
+		float target = context.computeOnClient(c -> {
+			try {
+				var method = net.minecraft.client.Minecraft.class.getDeclaredMethod("getTickTargetMillis", float.class);
+				method.setAccessible(true);
+				return (Float) method.invoke(c, 50f);
+			} catch (ReflectiveOperationException e) {
+				throw new AssertionError(e);
+			}
+		});
+		check(server.computeOnServer(s -> s.tickRateManager().tickrate()) == 2, "the world is slow");
+		long began = System.nanoTime();
+		double slow = fly(context, server);
+		System.out.println("FLY at tick rate 2: " + slow + " blocks, client tick " + target + " ms, took " + (System.nanoTime() - began) / 1_000_000 + " ms");
+		check(target == 50, "I keep my speed in a slow world: " + target);
+		type(context, 0, "20");
+		context.waitTicks(10);
+
 		drag(context, 1, 0.62);
 		check(readConfig().contains("\"flySpeed\": 5.0"), "fly speed is saved: " + readConfig().lines().filter(l -> l.contains("fly")).toList());
 		context.takeScreenshot("6b-sliders");
