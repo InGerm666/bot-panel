@@ -9,6 +9,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.DoubleConsumer;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.client.gui.components.Tooltip;
@@ -26,6 +27,9 @@ public final class PanelScreen extends Screen {
 	private static final int PAD = 6;
 	private static final int COLUMNS = 3;
 	private static final int COMMAND_ROWS = 5;
+	private static final double[] TICK_STOPS = {1, 2, 5, 10, 15, 20, 30, 40, 60, 80, 100, 150, 200, 300, 400, 500};
+	private static final double MAX_TICK_RATE = 10000;
+	private static final double[] FLY_STOPS = {0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 15, 20};
 
 	private enum Page { BOTS, HAUL, POINTS, SWITCHES, CATEGORY }
 
@@ -703,6 +707,16 @@ public final class PanelScreen extends Screen {
 		}, null);
 		grid(2, y, t("分类设置", "Category"), () -> openCategoryForm(current), null);
 		y += ROW + 4;
+		if (current.world.startsWith(PanelConfig.SINGLEPLAYER) && world.startsWith(PanelConfig.SINGLEPLAYER)) {
+			sliderRow(y, t("tick 速度", "Tick rate"), "", TICK_STOPS, minecraft.level.tickRateManager().tickrate(), 1, MAX_TICK_RATE,
+					value -> Sender.send("/tick rate " + FlatSlider.text(value)));
+			sliderRow(y + ROW, t("飞行速度", "Fly speed"), t(" 倍", "x"), FLY_STOPS, config().flySpeed, FlySpeed.MIN, FlySpeed.MAX, value -> {
+				config().flySpeed = value;
+				Sender.info(t("创造飞行速度：", "Creative fly speed: ") + FlatSlider.text(value) + t(" 倍", "x"));
+				BotPanelClient.save();
+			});
+			y += 2 * ROW + 4;
+		}
 
 		int rows = Math.max(1, (statusY() - y) / ROW);
 		boolean overflow = current.buttons.size() > rows * COLUMNS;
@@ -729,6 +743,52 @@ public final class PanelScreen extends Screen {
 				rebuildWidgets();
 			});
 		}
+	}
+
+	/** A slider for the usual values, and a box with a button for any other. */
+	private void sliderRow(int y, String name, String unit, double[] stops, double now, double min, double max, DoubleConsumer set) {
+		int side = 36;
+		int sliderWidth = mainWidth - 2 * (side + GAP);
+		EditBox[] box = new EditBox[1];
+		FlatSlider slider = addRenderableWidget(new FlatSlider(mainX, y, sliderWidth, BUTTON, name, unit, stops, now, value -> {
+			box[0].setValue(FlatSlider.text(value));
+			set.accept(value);
+		}));
+		Runnable apply = () -> {
+			double value;
+			try {
+				value = Double.parseDouble(box[0].getValue().strip());
+			} catch (NumberFormatException e) {
+				value = Double.NaN;
+			}
+			if (!(value >= min && value <= max)) {
+				Sender.info(name + t(" 要填 ", " must be ") + FlatSlider.text(min) + t(" 到 ", " to ") + FlatSlider.text(max));
+				return;
+			}
+			value = Math.round(value * 100) / 100.0;
+			slider.show(value);
+			set.accept(value);
+		};
+		box[0] = new EditBox(font, mainX + sliderWidth + GAP, y, side, BUTTON, Component.literal(name)) {
+			@Override
+			public void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float delta) {
+				super.extractWidgetRenderState(graphics, mouseX, mouseY, delta);
+				graphics.outline(getX(), getY(), getWidth(), getHeight(), isFocused() ? Theme.ACCENT : Theme.FIELD_BORDER);
+			}
+
+			@Override
+			public boolean keyPressed(KeyEvent event) {
+				if (event.isConfirmation()) {
+					apply.run();
+					return true;
+				}
+				return super.keyPressed(event);
+			}
+		};
+		box[0].setMaxLength(6);
+		box[0].setValue(FlatSlider.text(now));
+		addRenderableWidget(box[0]);
+		button(t("设置", "Set"), mainX + sliderWidth + side + 2 * GAP, y, side, apply);
 	}
 
 	private void openEntryForm() {

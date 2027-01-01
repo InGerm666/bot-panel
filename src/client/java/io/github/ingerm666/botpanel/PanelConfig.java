@@ -34,6 +34,8 @@ public final class PanelConfig {
 	/** The hauling bots are called haulName1, haulName2, ... */
 	public String haulName = "mover";
 	public int haulCount = 4;
+	/** Creative flying speed in singleplayer, 1 = normal. */
+	public double flySpeed = 1;
 
 	public static final class Category {
 		public String name = "";
@@ -140,6 +142,7 @@ public final class PanelConfig {
 		if (points == null) points = new ArrayList<>();
 		if (haulName == null || !Bots.validName(haulName + 1)) haulName = "mover";
 		haulCount = Math.clamp(haulCount, 1, 9);
+		flySpeed = Double.isFinite(flySpeed) ? Math.clamp(flySpeed, FlySpeed.MIN, FlySpeed.MAX) : 1;
 		categories.removeIf(c -> c == null);
 		points.removeIf(p -> p == null);
 		bots.values().removeIf(list -> list == null);

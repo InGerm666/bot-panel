@@ -51,11 +51,14 @@ public class BotPanelClientTest implements FabricClientGameTest {
 			context.takeScreenshot("2b-add-another");
 			click(context, "返回");
 
-			if (FabricLoader.getInstance().isModLoaded("carpet")) {
+			boolean quick = "sliders".equals(System.getenv("BOT_PANEL_TEST"));
+			if (!quick && FabricLoader.getInstance().isModLoaded("carpet")) {
 				testBots(context, server);
 			}
 
-			if (FabricLoader.getInstance().isModLoaded("tweakermore")) {
+			if (quick) {
+				System.out.println("QUICK RUN, sliders only");
+			} else if (FabricLoader.getInstance().isModLoaded("tweakermore")) {
 				testSwitches(context, server);
 			} else {
 				check(!hasButton(context, "开关"), "no switches page without the mods");
@@ -73,6 +76,8 @@ public class BotPanelClientTest implements FabricClientGameTest {
 			context.waitTicks(10);
 			check(server.computeOnServer(s -> s.overworld().getGameRules().get(net.minecraft.world.level.gamerules.GameRules.ADVANCE_WEATHER)) == false,
 					"weather is stopped");
+
+			testSliders(context, server);
 
 			click(context, "编辑按钮");
 			click(context, "§e永远白天");
@@ -97,6 +102,92 @@ public class BotPanelClientTest implements FabricClientGameTest {
 			String saved = readConfig().replaceAll("\\s", "");
 			check(saved.contains("\"steps\":[\"usecontinuous\",\"jumponce\"]") && !saved.contains("\"action\""), "old point was converted: " + saved);
 		}
+	}
+
+	private static void testSliders(ClientGameTestContext context, TestServerContext server) {
+		server.runCommand("gamemode creative @a");
+		context.waitTicks(10);
+		double normal = fly(context, server);
+
+		drag(context, 0, 1);
+		context.waitTicks(10);
+		context.takeScreenshot("6a-sliders-max");
+		check(server.computeOnServer(s -> s.tickRateManager().tickrate()) == 500, "tick rate follows the slider");
+		drag(context, 0, 0.34);
+		context.waitTicks(10);
+		check(server.computeOnServer(s -> s.tickRateManager().tickrate()) == 20, "tick rate is back to 20");
+		type(context, 0, "33");
+		context.waitTicks(10);
+		check(server.computeOnServer(s -> s.tickRateManager().tickrate()) == 33, "tick rate follows the box");
+		type(context, 0, "abc");
+		context.waitTicks(5);
+		check(server.computeOnServer(s -> s.tickRateManager().tickrate()) == 33, "nonsense changes nothing");
+		type(context, 0, "20");
+		context.waitTicks(10);
+
+		drag(context, 1, 0.62);
+		check(readConfig().contains("\"flySpeed\": 5.0"), "fly speed is saved: " + readConfig().lines().filter(l -> l.contains("fly")).toList());
+		context.takeScreenshot("6b-sliders");
+		double fast = fly(context, server);
+		server.runCommand("gamemode survival @a");
+		context.waitTicks(10);
+		check(context.computeOnClient(c -> c.player.getAbilities().getFlyingSpeed()) == 0.05f, "survival stays normal");
+		server.runCommand("gamemode creative @a");
+		context.waitTicks(10);
+		double again = fly(context, server);
+		type(context, 1, "1");
+		double back = fly(context, server);
+		System.out.println("FLY normal " + normal + ", 5x " + fast + ", after a game mode change " + again + ", back " + back);
+		check(fast > 3.5 * normal && again > 3.5 * normal && Math.abs(back - normal) < 0.2 * normal, "flying speed really changes");
+	}
+
+	/** Closes the board, flies forward for a second and returns the distance. */
+	private static double fly(ClientGameTestContext context, TestServerContext server) {
+		context.getInput().pressKey(InputConstants.KEY_V);
+		context.waitForScreen(null);
+		server.runCommand("execute at " + me(server) + " run tp " + me(server) + " ~ 100 ~ 0 0");
+		context.waitTicks(5);
+		context.runOnClient(c -> {
+			c.player.getAbilities().flying = true;
+			c.player.onUpdateAbilities();
+			c.player.setDeltaMovement(net.minecraft.world.phys.Vec3.ZERO);
+		});
+		context.waitTicks(2);
+		var from = context.computeOnClient(c -> c.player.position());
+		context.getInput().holdKeyFor(InputConstants.KEY_W, 20);
+		double distance = context.computeOnClient(c -> c.player.position()).subtract(from).horizontalDistance();
+		context.waitTicks(15);
+		context.getInput().pressKey(InputConstants.KEY_V);
+		context.waitForScreen(PanelScreen.class);
+		return distance;
+	}
+
+	/** Moves the handle of a slider with the mouse, starting in the middle. */
+	private static void drag(ClientGameTestContext context, int index, double to) {
+		int[] box = context.computeOnClient(c -> {
+			var slider = c.gui.screen().children().stream().filter(net.minecraft.client.gui.components.AbstractSliderButton.class::isInstance)
+					.map(net.minecraft.client.gui.components.AbstractWidget.class::cast).toList().get(index);
+			return new int[]{slider.getX(), slider.getY(), slider.getWidth()};
+		});
+		int y = (box[1] + 9) * 3;
+		context.getInput().setCursorPos((box[0] + box[2] / 2) * 3, y);
+		context.getInput().holdMouse(InputConstants.MOUSE_BUTTON_LEFT);
+		context.waitTicks(2);
+		context.getInput().setCursorPos((box[0] + 2 + (box[2] - 4) * to) * 3, y);
+		context.waitTicks(2);
+		context.getInput().releaseMouse(InputConstants.MOUSE_BUTTON_LEFT);
+		context.waitTicks(2);
+	}
+
+	private static void type(ClientGameTestContext context, int index, String text) {
+		context.runOnClient(c -> {
+			var boxes = c.gui.screen().children().stream().filter(EditBox.class::isInstance).map(EditBox.class::cast).toList();
+			boxes.get(index).setValue(text);
+			var buttons = c.gui.screen().children().stream().filter(b -> b instanceof net.minecraft.client.gui.components.Button w
+					&& w.getMessage().getString().equals("设置")).map(net.minecraft.client.gui.components.Button.class::cast).toList();
+			buttons.get(index).onPress(null);
+		});
+		context.waitTicks(2);
 	}
 
 	private static void testBots(ClientGameTestContext context, TestServerContext server) {

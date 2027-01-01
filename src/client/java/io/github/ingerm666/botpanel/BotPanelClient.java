@@ -32,6 +32,7 @@ public final class BotPanelClient implements ClientModInitializer {
 
 		ClientTickEvents.END_CLIENT_TICK.register(client -> {
 			Bots.tick(client);
+			FlySpeed.tick(client);
 			while (openKey.consumeClick()) {
 				if (client.player != null && client.gui.screen() == null) {
 					open(client);
