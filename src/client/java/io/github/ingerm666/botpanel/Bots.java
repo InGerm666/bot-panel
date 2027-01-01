@@ -23,19 +23,35 @@ final class Bots {
 	private static final int ONLINE_TIMEOUT = 200;
 	private static final int DISMOUNT_TIMEOUT = 1200;
 	private static final int STEP_DELAY = 5;
+	/** A bot this close already stands where it should unload. */
+	private static final double NEAR = 4;
+	/** How long a told-off bot may stay in the player list before it is told again. */
+	private static final int LEAVE_TIMEOUT = 60;
+	private static final int LEAVE_TRIES = 4;
+	/** A bot that joins late must still unload and leave, but no longer holds back the others. */
+	private static final int LATE_TIMEOUT = 2400;
 
 	/** What the board last told each bot to do. This is what "save as point" stores. */
 	private static final Map<String, Point> LAST = new HashMap<>();
 	private static final Map<String, Deque<Step>> JOBS = new LinkedHashMap<>();
 
+	/** Bots called a moment ago that the server has not listed yet, and how many ticks we still expect them. */
+	private static final Map<String, Integer> COMING = new HashMap<>();
+
 	private static final class Step {
 		final BooleanSupplier ready;
 		final Runnable action;
-		final String onTimeout;
+		String onTimeout;
 		int ticksLeft;
 		int delay = STEP_DELAY;
 		/** Commands this step sends at once. */
 		int lines = 1;
+		/** The room for its commands was set aside before the bot was called, so it never has to wait for it. */
+		boolean reserved;
+		/** Part of an unload that is under way. */
+		boolean unload;
+		/** What to do instead of giving up when the time is over. */
+		Runnable late;
 
 		Step(BooleanSupplier ready, int timeout, String onTimeout, Runnable action) {
 			this.ready = ready;
@@ -53,8 +69,11 @@ final class Bots {
 		if (client.player == null) {
 			JOBS.clear();
 			LAST.clear();
+			COMING.clear();
 			return;
 		}
+		COMING.replaceAll((bot, left) -> left - 1);
+		COMING.entrySet().removeIf(e -> e.getValue() <= 0 || online(e.getKey()));
 		for (Iterator<Deque<Step>> it = JOBS.values().iterator(); it.hasNext(); ) {
 			Deque<Step> steps = it.next();
 			Step step = steps.peek();
@@ -63,12 +82,19 @@ final class Bots {
 			} else if (step.delay > 0) {
 				step.delay--;
 			} else if (step.ready.getAsBoolean()) {
-				if (Sender.canQueue(step.lines)) {
+				if (step.reserved || Sender.canQueue(step.lines + reservedLines())) {
 					steps.poll();
 					step.action.run();
 				}
 			} else if (--step.ticksLeft <= 0) {
-				Sender.info(step.onTimeout);
+				if (step.late != null) {
+					steps.poll();
+					step.late.run();
+					continue;
+				}
+				if (!step.onTimeout.isEmpty()) {
+					Sender.info(step.onTimeout);
+				}
 				it.remove();
 			}
 		}
@@ -182,13 +208,14 @@ final class Bots {
 		}
 		boolean any = false;
 		for (String bot : bots) {
-			boolean coming = JOBS.remove(key(bot)) != null;
+			boolean coming = JOBS.remove(key(bot)) != null || COMING.containsKey(key(bot));
 			if (!coming && !online(bot)) {
 				continue;
 			}
 			any = true;
 			Deque<Step> steps = new ArrayDeque<>();
-			Step leave = new Step(() -> online(bot), ONLINE_TIMEOUT, bot + Lang.t(" 不在线", " is not online"), () -> player(bot, "kill"));
+			// One that never shows up is gone, which is what was asked for.
+			Step leave = new Step(() -> online(bot), ONLINE_TIMEOUT, "", () -> player(bot, "kill"));
 			leave.delay = coming ? STEP_DELAY : 0;
 			steps.add(leave);
 			JOBS.put(key(bot), steps);
@@ -205,10 +232,13 @@ final class Bots {
 		}
 		boolean any = false;
 		for (String bot : bots) {
-			if (!online(bot) && !JOBS.containsKey(key(bot))) {
+			if (!online(bot) && !JOBS.containsKey(key(bot)) && !COMING.containsKey(key(bot))) {
 				continue;
 			}
 			any = true;
+			if (unloading(bot)) {
+				continue;
+			}
 			Step drop = new Step(() -> online(bot), ONLINE_TIMEOUT, bot + Lang.t(" 不在线", " is not online"),
 					() -> player(bot, "dropStack all"));
 			JOBS.computeIfAbsent(key(bot), k -> new ArrayDeque<>()).add(drop);
@@ -218,23 +248,110 @@ final class Bots {
 		}
 	}
 
-	/** Calls the bots to my place; each one throws out everything it carries and leaves. */
+	/**
+	 * Calls the bots to my place; each one throws out everything it carries and leaves at once. A bot that lingers
+	 * picks up what the others threw, so none is called before all of its commands can be sent without waiting.
+	 */
 	static void unload(List<String> bots) {
 		if (!available()) {
 			return;
 		}
 		for (String bot : bots) {
-			summon(bot);
-			// Both at once: a bot that stays after dropping would pick the items up again and take them along.
-			Step drop = new Step(() -> online(bot), ONLINE_TIMEOUT,
-					bot + Lang.t(" 没有上线，看聊天栏里服务器的回复", " did not join, check the server's reply in chat"), () -> {
-				player(bot, "dropStack all");
-				player(bot, "kill");
-			});
-			drop.lines = 2;
-			drop.delay = 2 * STEP_DELAY;
-			JOBS.get(key(bot)).add(drop);
+			if (unloading(bot)) {
+				continue;
+			}
+			Point pose = myPose(bot);
+			pose.mount = false;
+			Deque<Step> steps = new ArrayDeque<>();
+			Step start = new Step(() -> Sender.canBurst(unloadLines(pose) + reservedLines()), Integer.MAX_VALUE, "", () -> startUnload(steps, pose));
+			start.delay = 0;
+			start.reserved = true;
+			start.lines = 0;
+			start.unload = true;
+			steps.add(start);
+			JOBS.put(key(bot), steps);
 		}
+	}
+
+	private static boolean unloading(String bot) {
+		Deque<Step> steps = JOBS.get(key(bot));
+		return steps != null && !steps.isEmpty() && steps.peekLast().unload;
+	}
+
+	/** Commands that bots already called will still send. */
+	private static int reservedLines() {
+		return JOBS.values().stream().flatMap(Deque::stream).filter(s -> s.reserved).mapToInt(s -> s.lines).sum();
+	}
+
+	private static int unloadLines(Point pose) {
+		return near(pose) ? 2 : online(pose.bot) ? 4 : 3;
+	}
+
+	private static boolean near(Point pose) {
+		LocalPlayer me = Minecraft.getInstance().player;
+		return online(pose.bot) && me.level().dimension().identifier().toString().equals(pose.dimension)
+				&& me.level().players().stream().anyMatch(p -> p.getScoreboardName().equalsIgnoreCase(pose.bot)
+				&& p.position().distanceTo(new Vec3(pose.x, pose.y, pose.z)) < NEAR);
+	}
+
+	private static void startUnload(Deque<Step> steps, Point pose) {
+		String bot = pose.bot;
+		if (near(pose)) {
+			dropAndLeave(steps, bot, LEAVE_TRIES);
+			return;
+		}
+		LAST.put(key(bot), pose);
+		if (online(bot)) {
+			player(bot, "kill");
+			Step again = unloadStep(() -> !online(bot), ONLINE_TIMEOUT, () -> spawn(pose));
+			again.onTimeout = bot + Lang.t(" 没有下线，停在这一步", " did not leave, stopped here");
+			again.reserved = true;
+			steps.add(again);
+		} else {
+			spawn(pose);
+		}
+		// The server lists a bot in the same go in which it loads its items and places it, so listed means ready.
+		Step drop = unloadStep(() -> online(bot), ONLINE_TIMEOUT, () -> dropAndLeave(steps, bot, LEAVE_TRIES));
+		drop.lines = 2;
+		drop.reserved = true;
+		drop.late = () -> {
+			Sender.info(bot + Lang.t(" 没有上线，看聊天栏里服务器的回复", " did not join, check the server's reply in chat"));
+			Step later = unloadStep(() -> online(bot), LATE_TIMEOUT, () -> dropAndLeave(steps, bot, LEAVE_TRIES));
+			later.lines = 2;
+			steps.add(later);
+		};
+		steps.add(drop);
+	}
+
+	/** Both at once, and again as long as the server still lists the bot. */
+	private static void dropAndLeave(Deque<Step> steps, String bot, int tries) {
+		player(bot, "dropStack all");
+		player(bot, "kill");
+		Step gone = unloadStep(() -> !online(bot), LEAVE_TIMEOUT, () -> {
+		});
+		gone.lines = 0;
+		gone.reserved = true;
+		if (tries > 1) {
+			gone.late = () -> {
+				Step retry = unloadStep(() -> true, 1, () -> {
+					if (online(bot)) {
+						dropAndLeave(steps, bot, tries - 1);
+					}
+				});
+				retry.lines = 2;
+				steps.add(retry);
+			};
+		} else {
+			gone.onTimeout = bot + Lang.t(" 还在线，没走掉", " is still online");
+		}
+		steps.add(gone);
+	}
+
+	private static Step unloadStep(BooleanSupplier ready, int timeout, Runnable action) {
+		Step step = new Step(ready, timeout, "", action);
+		step.delay = 0;
+		step.unload = true;
+		return step;
 	}
 
 	/** The server only tells the client about commands it may use, so a missing /player means it cannot work here. */
@@ -329,6 +446,7 @@ final class Bots {
 	}
 
 	private static void spawn(Point pose) {
+		COMING.put(key(pose.bot), ONLINE_TIMEOUT);
 		player(pose.bot, "spawn at " + Sender.number(pose.x) + " " + Sender.number(pose.y) + " " + Sender.number(pose.z)
 				+ " facing " + Sender.number(pose.yaw) + " " + Sender.number(pose.pitch)
 				+ " in " + pose.dimension);

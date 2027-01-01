@@ -104,10 +104,6 @@ final class Switches {
 		list = new ArrayList<>();
 		add(list, "tweakeroo", TWEAKEROO, "TWEAK_FLEXIBLE_BLOCK_PLACEMENT", "灵活放置", "Flexible place",
 				"按住快捷键放方块，可以指定朝向", "Hold its hotkey to choose the direction", Items.PISTON, false);
-		add(list, "tweakeroo", TWEAKEROO, "TWEAK_AFTER_CLICKER", "中继器调档", "After clicker",
-				"放下中继器时自动调好档位\n多点几下在 Tweakeroo 里设", "Sets a repeater right after placing it\nThe number of clicks is set in Tweakeroo", Items.REPEATER, false);
-		add(list, "tweakermore", TWEAKERMORE, "SCHEMATIC_PRO_PLACE", "照投影放", "Schematic place",
-				"自动拿对的方块，放错会拦住", "Picks the right block and stops wrong ones", Items.BRICKS, false);
 		group(all, "建造", "Building", false, list);
 
 		list = new ArrayList<>();
@@ -122,16 +118,10 @@ final class Switches {
 		group(all, "开箱子时自动做（同时只能开一个）", "When opening a container (one at a time)", true, list);
 
 		list = new ArrayList<>();
-		add(list, "tweakermore", TWEAKERMORE, "SHULKER_BOX_ITEM_CONTENT_HINT", "潜影盒内容", "Shulker content",
-				"盒子图标上显示里面装的是什么", "Shows on the icon what is inside", Items.SHULKER_BOX, false);
 		add(list, "minihud", MINIHUD, "OVERLAY_LIGHT_LEVEL", "亮度", "Light level",
 				"显示方块亮度，防刷怪", "Shows where monsters can spawn", Items.TORCH, false);
 		add(list, "minihud", MINIHUD, "OVERLAY_SLIME_CHUNKS_OVERLAY", "史莱姆区块", "Slime chunks",
 				"显示史莱姆区块的范围\n服务器上要先让 MiniHUD 知道种子", "Outlines slime chunks\nOn a server MiniHUD needs the seed", Items.SLIME_BALL, false);
-		add(list, "minihud", MINIHUD, "OVERLAY_VILLAGER_INFO", "村民附魔书", "Villager books",
-				"显示村民卖的附魔书", "Shows the enchanted books villagers sell", Items.ENCHANTED_BOOK, false);
-		add(list, "tweakermore", TWEAKERMORE, "PISTORDER", "活塞顺序", "Piston order",
-				"空手右键活塞，显示推方块的顺序", "Use a piston with an empty hand to see the order", Items.STICKY_PISTON, false);
 		group(all, "显示", "Display", false, list);
 		return all;
 	}

@@ -231,14 +231,15 @@ public class BotPanelClientTest implements FabricClientGameTest {
 		click(context, "全部消失");
 		server.waitFor(s -> haulers(s).isEmpty(), 600);
 
-		// Unload somewhere else: the items must come out where I am now.
-		server.runCommand("tp " + me(server) + " ~40 ~ ~");
-		context.waitTicks(20);
-		click(context, "生成并卸货");
-		server.waitFor(s -> dirtOnGround(s) + carried(s) >= 100 && haulers(s).isEmpty(), 1200);
-		context.waitTicks(100);
-		check(server.computeOnServer(s -> dirtOnGround(s) + carried(s)) == 100, "all items came out");
-		check(server.computeOnServer(s -> haulers(s).isEmpty()), "all haulers left");
+		testUnload(context, server, false, "offline", "elsewhere", "near");
+		testUnload(context, server, true, "offline", "elsewhere", "near");
+		// A server far away, and one so slow that the board tells the bots to leave more than once.
+		setLatency(context, 400);
+		testUnload(context, server, false, "offline", "elsewhere");
+		setLatency(context, 3500);
+		testUnload(context, server, true, "near");
+		setLatency(context, 0);
+		context.waitTicks(80);
 
 		// They must come back empty, also after an impatient double click.
 		server.runCommand("kill @e[type=item]");
@@ -252,6 +253,116 @@ public class BotPanelClientTest implements FabricClientGameTest {
 		server.waitFor(s -> haulers(s).isEmpty(), 600);
 	}
 
+	/**
+	 * Unloads at a new place, first with bots that are offline, then with bots that stand somewhere else, then with
+	 * bots that stand next to me. As a plain player the spam limit of a real server applies, so the commands are
+	 * counted the way the server does it.
+	 */
+	private static void testUnload(ClientGameTestContext context, TestServerContext server, boolean operator, String... starts) {
+		context.runOnClient(client -> client.player.setPermissions(operator
+				? net.minecraft.server.permissions.LevelBasedPermissionSet.OWNER : net.minecraft.server.permissions.PermissionSet.NO_PERMISSIONS));
+		for (String start : starts) {
+			server.runCommand("kill @e[type=item]");
+			server.runCommand("clear @a");
+			if (!start.equals("offline")) {
+				click(context, "全部生成");
+				server.waitFor(s -> haulers(s).size() == 4, 1200);
+				context.waitTicks(40);
+				for (int i = 1; i <= 4; i++) {
+					server.runCommand("item replace entity mover" + i + " inventory.4 with dirt " + (10 * i));
+				}
+			}
+			if (!start.equals("near")) {
+				server.runCommand("execute at " + me(server) + " run tp " + me(server) + " ~40 ~ ~");
+			}
+			if (start.equals("offline")) {
+				// They still carry what they left with.
+				context.waitTicks(20);
+				click(context, "全部生成");
+				server.waitFor(s -> haulers(s).size() == 4, 1200);
+				for (int i = 1; i <= 4; i++) {
+					server.runCommand("item replace entity mover" + i + " inventory.4 with dirt " + (10 * i));
+				}
+				click(context, "全部消失");
+				server.waitFor(s -> haulers(s).isEmpty(), 1200);
+				server.runCommand("execute at " + me(server) + " run tp " + me(server) + " ~40 ~ ~");
+			}
+			context.waitTicks(operator ? 100 : 260);
+
+			java.util.Map<Integer, Integer> stay = new java.util.TreeMap<>();
+			int[] old = server.computeOnServer(s -> haulers(s).stream().mapToInt(ServerPlayer::getId).toArray());
+			int[] spam = {0, 0};
+			SENT.set(0);
+			click(context, "生成并卸货");
+			click(context, "生成并卸货");
+			int ticks = 0;
+			boolean done = false;
+			while (!done) {
+				check(++ticks < 1200, "unloading ends, " + start);
+				int sent = SENT.getAndSet(0);
+				spam[0] = Math.max(0, spam[0] - 1) + 20 * sent;
+				spam[1] = Math.max(spam[1], spam[0]);
+				server.runOnServer(s -> haulers(s).forEach(b -> stay.merge(b.getId(), 1, Integer::sum)));
+				done = server.computeOnServer(s -> haulers(s).isEmpty() && dirtOnGround(s) + carried(s) == 100);
+				context.waitTick();
+			}
+			for (int id : old) {
+				if (start.equals("elsewhere")) {
+					stay.remove(id);
+				}
+			}
+			System.out.println("UNLOAD latency=" + latency + " operator=" + operator + " " + start + ": " + ticks + " ticks, each bot stayed " + stay.values() + ", spam " + spam[1]);
+			check(stay.values().stream().allMatch(t -> t <= 20), "every bot leaves at once, " + start + ": " + stay);
+			check(operator || spam[1] < 200, "no kick for spam: " + spam[1]);
+			context.waitTicks(100);
+			check(server.computeOnServer(s -> haulers(s).isEmpty()), "nobody came back, " + start);
+			check(server.computeOnServer(s -> dirtOnGround(s) + carried(s)) == 100, "all items came out, " + start);
+			int away = server.computeOnServer(s -> {
+				int count = 0;
+				for (var entity : s.overworld().getAllEntities()) {
+					if (entity instanceof net.minecraft.world.entity.item.ItemEntity item && item.distanceTo(me(s)) > 10) {
+						count += item.getItem().getCount();
+					}
+				}
+				return count;
+			});
+			check(away == 0, "the items are where I am, " + start);
+		}
+	}
+
+	private static volatile int latency;
+
+	/** Everything the server says reaches the client this much later, in the same order. */
+	private static void setLatency(ClientGameTestContext context, int millis) {
+		context.runOnClient(client -> {
+			if (latency == 0 && millis > 0) {
+				try {
+					var field = net.minecraft.network.Connection.class.getDeclaredField("channel");
+					field.setAccessible(true);
+					var channel = (io.netty.channel.Channel) field.get(client.getConnection().getConnection());
+					channel.pipeline().addFirst("latency", new io.netty.channel.ChannelInboundHandlerAdapter() {
+						@Override
+						public void channelRead(io.netty.channel.ChannelHandlerContext ctx, Object message) {
+							ctx.executor().schedule(() -> {
+								ctx.fireChannelRead(message);
+								ctx.fireChannelReadComplete();
+							}, latency, java.util.concurrent.TimeUnit.MILLISECONDS);
+						}
+					});
+				} catch (ReflectiveOperationException e) {
+					throw new AssertionError(e);
+				}
+			}
+			latency = Math.max(millis, 1);
+		});
+	}
+
+	private static final java.util.concurrent.atomic.AtomicInteger SENT = new java.util.concurrent.atomic.AtomicInteger();
+
+	static {
+		net.fabricmc.fabric.api.client.message.v1.ClientSendMessageEvents.COMMAND.register(c -> SENT.incrementAndGet());
+	}
+
 	private static final String TWEAKEROO = "fi.dy.masa.tweakeroo.config.FeatureToggle";
 	private static final String TWEAKERMORE = "me.fallenbreath.tweakermore.config.TweakerMoreConfigs";
 	private static final String MINIHUD = "fi.dy.masa.minihud.config.RendererToggle";
@@ -262,11 +373,13 @@ public class BotPanelClientTest implements FabricClientGameTest {
 		context.takeScreenshot("10-switches-off");
 		String[][] all = {
 				{"自动换工具", TWEAKEROO, "TWEAK_TOOL_SWITCH"}, {"经验修补", TWEAKEROO, "TWEAK_REPAIR_MODE"}, {"夜视", TWEAKEROO, "TWEAK_GAMMA_OVERRIDE"},
-				{"灵活放置", TWEAKEROO, "TWEAK_FLEXIBLE_BLOCK_PLACEMENT"}, {"中继器调档", TWEAKEROO, "TWEAK_AFTER_CLICKER"}, {"照投影放", TWEAKERMORE, "SCHEMATIC_PRO_PLACE"},
+				{"灵活放置", TWEAKEROO, "TWEAK_FLEXIBLE_BLOCK_PLACEMENT"},
 				{"拿投影材料", TWEAKERMORE, "AUTO_COLLECT_MATERIAL_LIST_ITEM"}, {"放回箱子", TWEAKERMORE, "AUTO_PUT_BACK_EXISTED_ITEM"},
 				{"装满箱子", TWEAKERMORE, "AUTO_FILL_CONTAINER"}, {"清空箱子", TWEAKERMORE, "AUTO_CLEAN_CONTAINER"},
-				{"潜影盒内容", TWEAKERMORE, "SHULKER_BOX_ITEM_CONTENT_HINT"}, {"亮度", MINIHUD, "OVERLAY_LIGHT_LEVEL"}, {"史莱姆区块", MINIHUD, "OVERLAY_SLIME_CHUNKS_OVERLAY"},
-				{"村民附魔书", MINIHUD, "OVERLAY_VILLAGER_INFO"}, {"活塞顺序", TWEAKERMORE, "PISTORDER"}};
+				{"亮度", MINIHUD, "OVERLAY_LIGHT_LEVEL"}, {"史莱姆区块", MINIHUD, "OVERLAY_SLIME_CHUNKS_OVERLAY"}};
+		for (String gone : new String[]{"中继器调档", "照投影放", "潜影盒内容", "村民附魔书", "活塞顺序"}) {
+			check(!hasButton(context, gone), gone + " is not on the page");
+		}
 		for (String[] one : all) {
 			boolean before = isOn(context, one);
 			click(context, one[0]);
@@ -280,15 +393,15 @@ public class BotPanelClientTest implements FabricClientGameTest {
 		}
 
 		// Of the container features only the last one stays on, and the corner of the screen names it.
-		for (int i = 6; i <= 9; i++) {
+		for (int i = 4; i <= 7; i++) {
 			click(context, all[i][0]);
-			for (int j = 6; j <= 9; j++) {
+			for (int j = 4; j <= 7; j++) {
 				check(isOn(context, all[j]) == (i == j), all[j][0] + " after turning on " + all[i][0]);
 			}
 		}
 		check(isOn(context, new String[]{"", TWEAKERMORE, "CONTAINER_PROCESSOR_HINT"}), "the reminder is on");
 		click(context, "自动换工具");
-		click(context, "中继器调档");
+		click(context, "灵活放置");
 		context.getInput().setCursorPos(450, 385);
 		context.waitTicks(3);
 		context.takeScreenshot("11-switches-on");
@@ -316,7 +429,7 @@ public class BotPanelClientTest implements FabricClientGameTest {
 		context.getInput().pressKey(InputConstants.KEY_V);
 		context.waitForScreen(PanelScreen.class);
 		click(context, "全部关掉");
-		check(!isOn(context, all[9]) && !isOn(context, all[0]), "everything is off again");
+		check(!isOn(context, all[7]) && !isOn(context, all[0]), "everything is off again");
 	}
 
 	private static boolean isOn(ClientGameTestContext context, String[] option) {
